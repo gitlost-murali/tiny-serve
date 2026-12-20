@@ -18,6 +18,8 @@ Starting point: a small Qwen3 model in plain PyTorch, checked against Hugging Fa
 | 08  | CUDA graphs / torch.compile for decode                              | Launch overhead                       | Decode step time                                  |
 | 09a | Weight hot-swap from a trainer                                      | Trainer ↔ generator sync              | Swap time, what happens to in-flight requests     |
 | 09b | Delta weight sync (+ what changes with FP8 rollout weights)         | Sparse updates                        | Bytes sent per update                             |
-| 10+ | Triton kernels → fused ops → maybe a megakernel                     | Kernels                               | Speedup over the PyTorch version                  |
+| 10  | Triton kernels → fused ops → maybe a megakernel                     | Kernels                               | Speedup over the PyTorch version                  |
+| 11  | MoE serving                                                         | Expert routing, grouped GEMM          | Tokens/s vs. a dense model with the same active parameters, expert load balance |
+| 12  | Hybrid linear attention                                             | Recurrent state vs. KV cache          | Memory per sequence at long context, what changes in prefix sharing |
 
 Notes and numbers go in each chapter as I go, next to vLLM on the same GPU where the comparison makes sense.
