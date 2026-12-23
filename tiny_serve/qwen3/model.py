@@ -1,4 +1,6 @@
 import torch
+from huggingface_hub import hf_hub_download
+from safetensors import safe_open
 from transformers import AutoTokenizer
 
 
@@ -6,14 +8,28 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
     def __init__(self):
         super().__init__()
         self.embed_tokens = torch.nn.Embedding(151936, 1024)
-        self.layers = None
-        self.lm_head = torch.nn.Linear(1024, 151936)
+        self.layers = None  # XXX: add layers soon
+        self.lm_head = torch.nn.Linear(1024, 151936, bias=False)
+        # tie_word_embeddings=true in the config
+        self.lm_head.weight = self.embed_tokens.weight
 
-    def forward(self, input_ids, attention_mask=None):
+    def forward(self, input_ids: torch.LongTensor, attention_mask=None) -> torch.FloatTensor:
         hidden_states = self.embed_tokens(input_ids)
         # XXX: loop over layers soon
         logits = self.lm_head(hidden_states)
         return logits
+
+
+def load_weights(model: torch.nn.Module, repo_id: str = "Qwen/Qwen3-0.6B") -> None:
+    """Copy the pretrained embedding and lm_head weights into `model`."""
+    path = hf_hub_download(repo_id, "model.safetensors")
+    with safe_open(path, framework="pt") as checkpoint:
+        # XXX: load the layers too, once they exist
+        state_dict = {
+            "embed_tokens.weight": checkpoint.get_tensor("model.embed_tokens.weight"),
+            "lm_head.weight": checkpoint.get_tensor("lm_head.weight"),
+        }
+    model.load_state_dict(state_dict)
 
 
 class Qwen3Tokenizer:
@@ -33,6 +49,9 @@ class Qwen3Tokenizer:
 
 if __name__ == "__main__":
     model = Qwen3ForCausalLM_own()
+    load_weights(model)
+    # XXX: right now, the goal is just to repeat input words
+    # to check weight loading and tokenizer decoding works
     with torch.no_grad():
         qwen3_tokenizer = Qwen3Tokenizer()
         input_ids = qwen3_tokenizer.tokenize("Hello, how are you?")
