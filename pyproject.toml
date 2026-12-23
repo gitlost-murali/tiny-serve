@@ -47,6 +47,7 @@ torch = { index = "pytorch-cu126" }
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]  # allows same-named test files in different folders
+markers = ["integration: uses the real Qwen3-0.6B weights (1.5 GB download the first time)"]
 
 [tool.ruff]
 line-length = 100
