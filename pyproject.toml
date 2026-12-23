@@ -29,6 +29,7 @@ dev = [
     "ipykernel>=7.4.0",
     "mypy>=2.5.0",
     "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
     "ruff>=0.17.8",
 ]
 
@@ -40,6 +41,10 @@ explicit = true
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu126" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]  # allows same-named test files in different folders
 
 [tool.ruff]
 line-length = 100
