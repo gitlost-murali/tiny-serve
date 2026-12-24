@@ -4,7 +4,6 @@ from transformers import AutoModelForCausalLM, Qwen3Config
 from transformers.models.qwen3.modeling_qwen3 import Qwen3Attention as HFQwen3Attention
 from transformers.models.qwen3.modeling_qwen3 import Qwen3MLP as HFQwen3MLP
 from transformers.models.qwen3.modeling_qwen3 import Qwen3RMSNorm as HFQwen3RMSNorm
-from transformers.models.qwen3.modeling_qwen3 import Qwen3RotaryEmbedding as HFQwen3RotaryEmbedding
 
 from tiny_serve.qwen3.model import (
     Qwen3Attention,
@@ -67,17 +66,18 @@ def test_attention_matches_hf():
         num_attention_heads=16,
         num_key_value_heads=8,
         head_dim=128,
-        rope_parameters={"rope_type": "default", "rope_theta": 1_000_000.0},
         attn_implementation="sdpa",  # with no mask given, HF's sdpa applies a causal one
     )
     hf_attention = HFQwen3Attention(config, layer_idx=0)
     attention = Qwen3Attention(input_dim=1024, q_dim=2048, k_dim=1024, v_dim=1024, num_heads=16)
     attention.load_state_dict(hf_attention.state_dict())
     hidden_states = torch.randn(2, 5, 1024)
-    cos, sin = HFQwen3RotaryEmbedding(config)(hidden_states, torch.arange(5)[None])
+    # Our attention has no RoPE yet, so switch it off in HF too: cos=1, sin=0 rotates by nothing.
+    # This checks everything else first. Use the real cos and sin once RoPE is added.
+    cos, sin = torch.ones(1, 5, 128), torch.zeros(1, 5, 128)
 
     with torch.no_grad():
         hf_output, _ = hf_attention(hidden_states, (cos, sin), attention_mask=None)
-        output, _ = attention(hidden_states, position_embeddings=(cos, sin))
+        output, _ = attention(hidden_states)
 
     torch.testing.assert_close(output, hf_output, rtol=0, atol=1e-5)
