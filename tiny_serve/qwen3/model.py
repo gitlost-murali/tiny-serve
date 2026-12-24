@@ -1,6 +1,6 @@
 import torch
 from huggingface_hub import hf_hub_download
-from safetensors import safe_open
+from safetensors.torch import load_file
 from transformers import AutoTokenizer
 
 
@@ -12,8 +12,8 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         # tie_word_embeddings=true in the config
         self.lm_head.weight = self.embed_tokens.weight
 
-        # random layers for now. We'll replace Qwen3DecoderLayers soon
         self.layers = torch.nn.ModuleList([Qwen3DecoderLayer() for _ in range(28)])
+        self.norm = Qwen3RMSNorm(dim=1024, eps=1e-6)
 
     def forward(self, input_ids: torch.LongTensor, attention_mask=None) -> torch.FloatTensor:
         hidden_states = self.embed_tokens(input_ids)
@@ -30,6 +30,8 @@ class Qwen3DecoderLayer(torch.nn.Module):
             input_dim=1024, q_dim=2048, k_dim=1024, v_dim=1024, num_heads=16
         )
         self.mlp = Qwen3MLP(input_dim=1024, up_proj=3072, output_dim=1024)
+        self.input_layernorm = Qwen3RMSNorm(dim=1024, eps=1e-6)
+        self.post_attention_layernorm = Qwen3RMSNorm(dim=1024, eps=1e-6)
 
     def forward(self, hidden_states: torch.FloatTensor, attention_mask=None) -> torch.FloatTensor:
         # Self-attention
@@ -45,10 +47,12 @@ class Qwen3Attention(torch.nn.Module):
     def __init__(self, input_dim: int, q_dim: int, k_dim: int, v_dim: int, num_heads: int):
         super().__init__()
         self.num_heads = num_heads
-        self.q_proj = torch.nn.Linear(input_dim, q_dim)
-        self.k_proj = torch.nn.Linear(input_dim, k_dim)
-        self.v_proj = torch.nn.Linear(input_dim, v_dim)
-        self.out_proj = torch.nn.Linear(q_dim, input_dim)
+        self.q_proj = torch.nn.Linear(input_dim, q_dim, bias=False)
+        self.k_proj = torch.nn.Linear(input_dim, k_dim, bias=False)
+        self.v_proj = torch.nn.Linear(input_dim, v_dim, bias=False)
+        self.o_proj = torch.nn.Linear(q_dim, input_dim, bias=False)
+        self.q_norm = Qwen3RMSNorm(dim=128, eps=1e-6)
+        self.k_norm = Qwen3RMSNorm(dim=128, eps=1e-6)
 
     def forward(self, hidden_states: torch.FloatTensor, attn_mask=None):
         return hidden_states, None  # Placeholder for attention output and weights
@@ -73,22 +77,19 @@ class Qwen3MLP(torch.nn.Module):
 class Qwen3RMSNorm(torch.nn.Module):
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
-        pass
+        self.weight = torch.nn.Parameter(torch.ones(dim))
+        self.variance_epsilon = eps
 
     def forward(self, hidden_states: torch.FloatTensor) -> torch.FloatTensor:
         return hidden_states
 
 
 def load_weights(model: torch.nn.Module, repo_id: str = "Qwen/Qwen3-0.6B") -> None:
-    """Copy the pretrained embedding and lm_head weights into `model`."""
+    """Copy the pretrained weights into `model`."""
     path = hf_hub_download(repo_id, "model.safetensors")
-    with safe_open(path, framework="pt") as checkpoint:
-        # XXX: load the layers too, once they exist
-        state_dict = {
-            "embed_tokens.weight": checkpoint.get_tensor("model.embed_tokens.weight"),
-            "lm_head.weight": checkpoint.get_tensor("lm_head.weight"),
-        }
-    model.load_state_dict(state_dict, strict=False)
+    checkpoint = load_file(path)
+    state_dict = {name.removeprefix("model."): tensor for name, tensor in checkpoint.items()}
+    model.load_state_dict(state_dict, strict=True)
 
 
 class Qwen3Tokenizer:
