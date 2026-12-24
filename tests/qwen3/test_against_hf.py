@@ -14,7 +14,6 @@ from tiny_serve.qwen3.model import (
     Qwen3MLP,
     Qwen3RMSNorm,
     Qwen3Tokenizer,
-    load_weights,
 )
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding
 
@@ -27,8 +26,7 @@ def test_matches_hf():
     hf_model = AutoModelForCausalLM.from_pretrained(
         model_id, dtype=torch.float32, use_kernels=False
     )
-    model = Qwen3ForCausalLM_own()
-    load_weights(model, model_id)
+    model = Qwen3ForCausalLM_own.from_hf_checkpoint(model_id)
 
     with torch.no_grad():
         hf_outputs = hf_model(input_ids, output_hidden_states=True)

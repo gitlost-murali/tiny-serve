@@ -1,3 +1,5 @@
+from typing import Self
+
 import torch
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
@@ -35,6 +37,26 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
 
         logits = self.lm_head(hidden_states)
         return logits
+
+    @classmethod
+    def from_hf(cls, repo_id: str = "Qwen/Qwen3-0.6B") -> Self:
+        """Build the model with the weights from Hugging Face, in float32."""
+        with torch.device("meta"):
+            model = cls()
+
+        checkpoint = load_file(hf_hub_download(repo_id, "model.safetensors"))
+        state_dict = {
+            name.removeprefix("model."): tensor.to(torch.float32)
+            for name, tensor in checkpoint.items()
+        }
+        # assign=True puts the loaded tensors in the model. Meta tensors can't be copied into.
+        model.load_state_dict(state_dict, strict=True, assign=True)
+
+        # assign gave lm_head its own tensor, so tie it to the embedding again
+        model.lm_head.weight = model.embed_tokens.weight
+        # inv_freq is not in the checkpoint, so it is still on meta. Build it again for real.
+        model.rotary_embedding = Qwen3RotaryEmbedding()
+        return model
 
 
 class Qwen3DecoderLayer(torch.nn.Module):
@@ -151,14 +173,6 @@ class Qwen3RMSNorm(torch.nn.Module):
         return (self.weight * hidden_states).to(hidden_states_dtype)
 
 
-def load_weights(model: torch.nn.Module, repo_id: str = "Qwen/Qwen3-0.6B") -> None:
-    """Copy the pretrained weights into `model`."""
-    path = hf_hub_download(repo_id, "model.safetensors")
-    checkpoint = load_file(path)
-    state_dict = {name.removeprefix("model."): tensor for name, tensor in checkpoint.items()}
-    model.load_state_dict(state_dict, strict=True)
-
-
 class Qwen3Tokenizer:
     def __init__(self, model_name_or_path: str = "Qwen/Qwen3-0.6B"):
         self.tokenizer = AutoTokenizer.from_pretrained(model_name_or_path)
@@ -175,8 +189,7 @@ class Qwen3Tokenizer:
 
 
 if __name__ == "__main__":
-    model = Qwen3ForCausalLM_own()
-    load_weights(model)
+    model = Qwen3ForCausalLM_own.from_hf()
     with torch.no_grad():
         qwen3_tokenizer = Qwen3Tokenizer()
         input_ids = qwen3_tokenizer.tokenize("Hello, how are you?")
