@@ -27,7 +27,7 @@ class Qwen3DecoderLayer(torch.nn.Module):
     def __init__(self):
         super().__init__()
         self.self_attn = Qwen3Attention(
-            input_dim=1024, q_dim=2048, k_dim=1024, v_dim=1024, num_heads=16
+            input_dim=1024, q_dim=2048, k_dim=1024, v_dim=1024, head_dim=128
         )
         self.mlp = Qwen3MLP(input_dim=1024, up_proj=3072, output_dim=1024)
         self.input_layernorm = Qwen3RMSNorm(dim=1024, eps=1e-6)
@@ -44,18 +44,50 @@ class Qwen3DecoderLayer(torch.nn.Module):
 
 
 class Qwen3Attention(torch.nn.Module):
-    def __init__(self, input_dim: int, q_dim: int, k_dim: int, v_dim: int, num_heads: int):
+    def __init__(self, input_dim: int, q_dim: int, k_dim: int, v_dim: int, head_dim: int):
         super().__init__()
-        self.num_heads = num_heads
+        self.head_dim = head_dim
         self.q_proj = torch.nn.Linear(input_dim, q_dim, bias=False)
         self.k_proj = torch.nn.Linear(input_dim, k_dim, bias=False)
         self.v_proj = torch.nn.Linear(input_dim, v_dim, bias=False)
         self.o_proj = torch.nn.Linear(q_dim, input_dim, bias=False)
-        self.q_norm = Qwen3RMSNorm(dim=128, eps=1e-6)
-        self.k_norm = Qwen3RMSNorm(dim=128, eps=1e-6)
+        self.q_norm = Qwen3RMSNorm(dim=self.head_dim, eps=1e-6)
+        self.k_norm = Qwen3RMSNorm(dim=self.head_dim, eps=1e-6)
 
     def forward(self, hidden_states: torch.FloatTensor, attn_mask=None):
-        return hidden_states, None  # Placeholder for attention output and weights
+        batch_size, seq_len, hidden_dim = hidden_states.size()
+        q = self.q_proj(hidden_states)
+        k = self.k_proj(hidden_states)
+        v = self.v_proj(hidden_states)
+
+        q = q.view(batch_size, seq_len, -1, self.head_dim).transpose(1, 2)
+        k = k.view(batch_size, seq_len, -1, self.head_dim).transpose(1, 2)
+        v = v.view(batch_size, seq_len, -1, self.head_dim).transpose(1, 2)
+
+        q = self.q_norm(q)
+        k = self.k_norm(k)
+
+        k = k.repeat_interleave(2, dim=1)  # bz, 16, seq-len, 128
+        v = v.repeat_interleave(2, dim=1)  # bz, 16, seq-len, 128
+
+        qk_attn_scores = torch.matmul(q, k.transpose(-2, -1)) / (self.head_dim**0.5)
+
+        # mask future values
+        mask = torch.ones(seq_len, seq_len, dtype=torch.bool, device=hidden_states.device)
+
+        mask = torch.triu(mask, diagonal=1)
+        # now, mask only the future tokens - the upper diagonal
+        qk_attn_scores = qk_attn_scores.masked_fill(mask, float("-inf"))
+
+        attn_probs = torch.nn.functional.softmax(qk_attn_scores, dim=-1)
+        # attn_probs = bz, 16, seq_len, seq_len
+
+        attn_output = torch.matmul(attn_probs, v)
+        # attn_output = bz, 16, seq_len, 128
+
+        hidden_states = self.o_proj(attn_output.transpose(1, 2).reshape(batch_size, seq_len, -1))
+
+        return hidden_states, None
 
 
 class Qwen3MLP(torch.nn.Module):

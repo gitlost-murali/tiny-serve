@@ -69,7 +69,13 @@ def test_attention_matches_hf():
         attn_implementation="sdpa",  # with no mask given, HF's sdpa applies a causal one
     )
     hf_attention = HFQwen3Attention(config, layer_idx=0)
-    attention = Qwen3Attention(input_dim=1024, q_dim=2048, k_dim=1024, v_dim=1024, num_heads=16)
+    attention = Qwen3Attention(
+        input_dim=config.hidden_size,
+        q_dim=config.num_attention_heads * config.head_dim,
+        k_dim=config.num_key_value_heads * config.head_dim,
+        v_dim=config.num_key_value_heads * config.head_dim,
+        head_dim=config.head_dim,
+    )
     attention.load_state_dict(hf_attention.state_dict())
     hidden_states = torch.randn(2, 5, 1024)
     # Our attention has no RoPE yet, so switch it off in HF too: cos=1, sin=0 rotates by nothing.
