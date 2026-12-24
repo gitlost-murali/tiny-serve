@@ -63,9 +63,9 @@ class Qwen3MLP(torch.nn.Module):
         self.act_fn = torch.nn.SiLU()
 
     def forward(self, hidden_states: torch.FloatTensor) -> torch.FloatTensor:
-        hidden_states = self.gate_proj(hidden_states)
-        hidden_states = self.act_fn(hidden_states)
-        hidden_states = self.up_proj(hidden_states)
+        up_proj = self.up_proj(hidden_states)
+        gate_proj = self.act_fn(self.gate_proj(hidden_states))
+        hidden_states = gate_proj * up_proj
         hidden_states = self.down_proj(hidden_states)
         return hidden_states
 
