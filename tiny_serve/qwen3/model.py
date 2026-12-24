@@ -70,6 +70,15 @@ class Qwen3MLP(torch.nn.Module):
         return hidden_states
 
 
+class Qwen3RMSNorm(torch.nn.Module):
+    def __init__(self, dim: int, eps: float = 1e-6):
+        super().__init__()
+        pass
+
+    def forward(self, hidden_states: torch.FloatTensor) -> torch.FloatTensor:
+        return hidden_states
+
+
 def load_weights(model: torch.nn.Module, repo_id: str = "Qwen/Qwen3-0.6B") -> None:
     """Copy the pretrained embedding and lm_head weights into `model`."""
     path = hf_hub_download(repo_id, "model.safetensors")
