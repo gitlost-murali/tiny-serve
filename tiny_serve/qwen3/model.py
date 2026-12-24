@@ -13,7 +13,7 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         self.lm_head.weight = self.embed_tokens.weight
 
         # random layers for now. We'll replace Qwen3DecoderLayers soon
-        self.layers = torch.nn.ModuleList([torch.nn.Linear(1024, 1024) for _ in range(28)])
+        self.layers = torch.nn.ModuleList([Qwen3DecoderLayer() for _ in range(28)])
 
     def forward(self, input_ids: torch.LongTensor, attention_mask=None) -> torch.FloatTensor:
         hidden_states = self.embed_tokens(input_ids)
@@ -21,6 +21,51 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
             hidden_states = layer(hidden_states)
         logits = self.lm_head(hidden_states)
         return logits
+
+
+class Qwen3DecoderLayer(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.self_attn = Qwen3Attention(
+            input_dim=1024, q_dim=2048, k_dim=1024, v_dim=1024, num_heads=16
+        )
+        self.mlp = Qwen3MLP(input_dim=1024, up_proj=3072, output_dim=1024)
+
+    def forward(self, hidden_states: torch.FloatTensor, attention_mask=None) -> torch.FloatTensor:
+        # Self-attention
+        hidden_states, _ = self.self_attn(hidden_states, attn_mask=attention_mask)
+
+        # Feed-forward
+        hidden_states = self.mlp(hidden_states)
+
+        return hidden_states
+
+
+class Qwen3Attention(torch.nn.Module):
+    def __init__(self, input_dim: int, q_dim: int, k_dim: int, v_dim: int, num_heads: int):
+        super().__init__()
+        self.num_heads = num_heads
+        self.q_proj = torch.nn.Linear(input_dim, q_dim)
+        self.k_proj = torch.nn.Linear(input_dim, k_dim)
+        self.v_proj = torch.nn.Linear(input_dim, v_dim)
+        self.out_proj = torch.nn.Linear(v_dim, input_dim)
+
+    def forward(self, hidden_states: torch.FloatTensor, attn_mask=None):
+        return hidden_states, None  # Placeholder for attention output and weights
+
+
+class Qwen3MLP(torch.nn.Module):
+    def __init__(self, input_dim: int, up_proj: int, output_dim: int):
+        super().__init__()
+        self.fc1 = torch.nn.Linear(input_dim, up_proj)
+        self.fc2 = torch.nn.Linear(up_proj, output_dim)
+        self.activation = torch.nn.GELU()
+
+    def forward(self, hidden_states: torch.FloatTensor) -> torch.FloatTensor:
+        hidden_states = self.fc1(hidden_states)
+        hidden_states = self.activation(hidden_states)
+        hidden_states = self.fc2(hidden_states)
+        return hidden_states
 
 
 def load_weights(model: torch.nn.Module, repo_id: str = "Qwen/Qwen3-0.6B") -> None:
