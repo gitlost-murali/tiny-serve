@@ -3,6 +3,8 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from transformers import AutoTokenizer
 
+from tiny_serve.qwen3.rope import apply_rotary_pos_emb
+
 
 class Qwen3ForCausalLM_own(torch.nn.Module):
     def __init__(self):
@@ -54,7 +56,7 @@ class Qwen3Attention(torch.nn.Module):
         self.q_norm = Qwen3RMSNorm(dim=self.head_dim, eps=1e-6)
         self.k_norm = Qwen3RMSNorm(dim=self.head_dim, eps=1e-6)
 
-    def forward(self, hidden_states: torch.FloatTensor, attn_mask=None):
+    def forward(self, hidden_states: torch.FloatTensor, attn_mask=None, position_embeddings=None):
         batch_size, seq_len, hidden_dim = hidden_states.size()
         q = self.q_proj(hidden_states)
         k = self.k_proj(hidden_states)
@@ -66,6 +68,11 @@ class Qwen3Attention(torch.nn.Module):
 
         q = self.q_norm(q)
         k = self.k_norm(k)
+
+        # None until the full model passes cos and sin down to every layer
+        if position_embeddings is not None:
+            cos, sin = position_embeddings
+            q, k = apply_rotary_pos_emb(q, k, cos, sin)
 
         k = k.repeat_interleave(2, dim=1)  # bz, 16, seq-len, 128
         v = v.repeat_interleave(2, dim=1)  # bz, 16, seq-len, 128
