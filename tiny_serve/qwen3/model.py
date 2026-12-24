@@ -203,10 +203,12 @@ class Qwen3Tokenizer:
 
 
 if __name__ == "__main__":
-    model = Qwen3ForCausalLM_own.from_hf()
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = Qwen3ForCausalLM_own.from_hf().to(device)
+    print(f"running on {next(model.parameters()).device}")
     with torch.no_grad():
         qwen3_tokenizer = Qwen3Tokenizer()
         input_ids = qwen3_tokenizer.tokenize("Hello, I am an NPC")
-        outputs = model.generate(input_ids["input_ids"], max_new_tokens=20)
+        outputs = model.generate(input_ids["input_ids"].to(device), max_new_tokens=20)
         text_output = qwen3_tokenizer.decode(outputs, skip_special_tokens=False)
         print(text_output)
