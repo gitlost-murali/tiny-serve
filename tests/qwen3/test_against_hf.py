@@ -26,7 +26,7 @@ def test_matches_hf():
     hf_model = AutoModelForCausalLM.from_pretrained(
         model_id, dtype=torch.float32, use_kernels=False
     )
-    model = Qwen3ForCausalLM_own.from_hf_checkpoint(model_id)
+    model = Qwen3ForCausalLM_own.from_hf(model_id)
 
     with torch.no_grad():
         hf_outputs = hf_model(input_ids, output_hidden_states=True)

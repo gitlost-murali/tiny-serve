@@ -36,7 +36,7 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         hidden_states = self.norm(hidden_states)
 
         logits = self.lm_head(hidden_states)
-        return logits
+        return logits  # bz, seq_len, vocab_size
 
     @classmethod
     def from_hf(cls, repo_id: str = "Qwen/Qwen3-0.6B") -> Self:
@@ -57,6 +57,20 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         # inv_freq is not in the checkpoint, so it is still on meta. Build it again for real.
         model.rotary_embedding = Qwen3RotaryEmbedding()
         return model
+
+    @torch.no_grad()
+    def generate(
+        self,
+        input_ids: torch.LongTensor,
+        max_new_tokens: int = 20,
+    ) -> torch.LongTensor:
+        """Generate tokens autoregressively."""
+        for _ in range(max_new_tokens):
+            logits = self(input_ids)  # bz, seq_len, vocab_size
+            # now, we want to take last token by logits[:, -1, :], and sample from it
+            next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
+            input_ids = torch.cat([input_ids, next_token], dim=-1)
+        return input_ids
 
 
 class Qwen3DecoderLayer(torch.nn.Module):
@@ -192,8 +206,7 @@ if __name__ == "__main__":
     model = Qwen3ForCausalLM_own.from_hf()
     with torch.no_grad():
         qwen3_tokenizer = Qwen3Tokenizer()
-        input_ids = qwen3_tokenizer.tokenize("Hello, how are you?")
-        outputs = model(input_ids["input_ids"], attention_mask=input_ids["attention_mask"])
-
-        print(outputs)
-        print(qwen3_tokenizer.decode(outputs[0].argmax(dim=-1).squeeze().tolist()))
+        input_ids = qwen3_tokenizer.tokenize("Hello, I am an NPC")
+        outputs = model.generate(input_ids["input_ids"], max_new_tokens=20)
+        text_output = qwen3_tokenizer.decode(outputs, skip_special_tokens=False)
+        print(text_output)
