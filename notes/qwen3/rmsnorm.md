@@ -58,8 +58,8 @@ $\epsilon$ is a tiny number (0.000001). Without it, a vector of all zeros would 
 ## Things to remember in code
 
 - Each token is resized on its own, so the mean is over the last dimension only.
-- Hugging Face does the math in float32, then converts back. Squaring a big number in float16 can
-  overflow.
+- Convert to float32 before squaring, then convert back at the end. float16 only goes up to 65,504,
+  so squaring 300 overflows. bfloat16 has the range, but is too imprecise for the mean.
 
 ## How it differs from LayerNorm
 
