@@ -1,8 +1,9 @@
 import pytest
 import torch
-from transformers import AutoModelForCausalLM
+from transformers import AutoModelForCausalLM, Qwen3Config
+from transformers.models.qwen3.modeling_qwen3 import Qwen3MLP as HFQwen3MLP
 
-from tiny_serve.qwen3.model import Qwen3ForCausalLM_own, Qwen3Tokenizer, load_weights
+from tiny_serve.qwen3.model import Qwen3ForCausalLM_own, Qwen3MLP, Qwen3Tokenizer, load_weights
 
 
 @pytest.mark.integration
@@ -25,3 +26,14 @@ def test_matches_hf():
     torch.testing.assert_close(embeddings, hf_outputs.hidden_states[0])
     # Fails until the real decoder layers are in place
     torch.testing.assert_close(logits, hf_outputs.logits, rtol=0, atol=1e-3)
+
+
+def test_mlp_matches_hf():
+    # Same random weights and dummy input for both, so nothing is downloaded
+    hf_mlp = HFQwen3MLP(Qwen3Config(hidden_size=1024, intermediate_size=3072))
+    mlp = Qwen3MLP(input_dim=1024, up_proj=3072, output_dim=1024)
+    mlp.load_state_dict(hf_mlp.state_dict())
+    hidden_states = torch.randn(2, 5, 1024)
+
+    with torch.no_grad():
+        torch.testing.assert_close(mlp(hidden_states), hf_mlp(hidden_states))
