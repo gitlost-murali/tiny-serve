@@ -3,7 +3,7 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from transformers import AutoTokenizer
 
-from tiny_serve.qwen3.rope import apply_rotary_pos_emb
+from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding, apply_rotary_pos_emb
 
 
 class Qwen3ForCausalLM_own(torch.nn.Module):
@@ -16,11 +16,23 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
 
         self.layers = torch.nn.ModuleList([Qwen3DecoderLayer() for _ in range(28)])
         self.norm = Qwen3RMSNorm(dim=1024, eps=1e-6)
+        self.rotary_embedding = Qwen3RotaryEmbedding()
 
     def forward(self, input_ids: torch.LongTensor, attention_mask=None) -> torch.FloatTensor:
         hidden_states = self.embed_tokens(input_ids)
+
+        # position embeddings
+        seq_len = input_ids.shape[1]
+        position_ids = torch.arange(seq_len, device=input_ids.device).unsqueeze(
+            0
+        )  # gives shape (1, seq_len)
+        position_embeddings = self.rotary_embedding(hidden_states, position_ids)
+
         for layer in self.layers:
-            hidden_states = layer(hidden_states)
+            hidden_states = layer(hidden_states, position_embeddings=position_embeddings)
+
+        hidden_states = self.norm(hidden_states)
+
         logits = self.lm_head(hidden_states)
         return logits
 
