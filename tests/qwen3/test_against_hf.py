@@ -2,8 +2,15 @@ import pytest
 import torch
 from transformers import AutoModelForCausalLM, Qwen3Config
 from transformers.models.qwen3.modeling_qwen3 import Qwen3MLP as HFQwen3MLP
+from transformers.models.qwen3.modeling_qwen3 import Qwen3RMSNorm as HFQwen3RMSNorm
 
-from tiny_serve.qwen3.model import Qwen3ForCausalLM_own, Qwen3MLP, Qwen3Tokenizer, load_weights
+from tiny_serve.qwen3.model import (
+    Qwen3ForCausalLM_own,
+    Qwen3MLP,
+    Qwen3RMSNorm,
+    Qwen3Tokenizer,
+    load_weights,
+)
 
 
 @pytest.mark.integration
@@ -37,3 +44,15 @@ def test_mlp_matches_hf():
 
     with torch.no_grad():
         torch.testing.assert_close(mlp(hidden_states), hf_mlp(hidden_states))
+
+
+def test_rmsnorm_matches_hf():
+    hf_norm = HFQwen3RMSNorm(1024, eps=1e-6)
+    torch.nn.init.normal_(hf_norm.weight)  # starts as all ones, which would hide a missing weight
+    norm = Qwen3RMSNorm(dim=1024, eps=1e-6)
+    norm.load_state_dict(hf_norm.state_dict())
+    hidden_states = torch.randn(2, 5, 1024)
+    hidden_states[0] *= 1e-3  # eps only matters for tiny values
+
+    with torch.no_grad():
+        torch.testing.assert_close(norm(hidden_states), hf_norm(hidden_states))
