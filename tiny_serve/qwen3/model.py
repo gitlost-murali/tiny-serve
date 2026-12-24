@@ -48,7 +48,7 @@ class Qwen3Attention(torch.nn.Module):
         self.q_proj = torch.nn.Linear(input_dim, q_dim)
         self.k_proj = torch.nn.Linear(input_dim, k_dim)
         self.v_proj = torch.nn.Linear(input_dim, v_dim)
-        self.out_proj = torch.nn.Linear(v_dim, input_dim)
+        self.out_proj = torch.nn.Linear(q_dim, input_dim)
 
     def forward(self, hidden_states: torch.FloatTensor, attn_mask=None):
         return hidden_states, None  # Placeholder for attention output and weights
