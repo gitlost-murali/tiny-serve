@@ -2,12 +2,14 @@ import pytest
 import torch
 from transformers import AutoModelForCausalLM, Qwen3Config
 from transformers.models.qwen3.modeling_qwen3 import Qwen3Attention as HFQwen3Attention
+from transformers.models.qwen3.modeling_qwen3 import Qwen3DecoderLayer as HFQwen3DecoderLayer
 from transformers.models.qwen3.modeling_qwen3 import Qwen3MLP as HFQwen3MLP
 from transformers.models.qwen3.modeling_qwen3 import Qwen3RMSNorm as HFQwen3RMSNorm
 from transformers.models.qwen3.modeling_qwen3 import Qwen3RotaryEmbedding as HFQwen3RotaryEmbedding
 
 from tiny_serve.qwen3.model import (
     Qwen3Attention,
+    Qwen3DecoderLayer,
     Qwen3ForCausalLM_own,
     Qwen3MLP,
     Qwen3RMSNorm,
@@ -88,5 +90,34 @@ def test_attention_matches_hf():
     with torch.no_grad():
         hf_output, _ = hf_attention(hidden_states, hf_position_embeddings, attention_mask=None)
         output, _ = attention(hidden_states, position_embeddings=position_embeddings)
+
+    torch.testing.assert_close(output, hf_output, rtol=0, atol=1e-5)
+
+
+def test_decoder_layer_matches_hf():
+    config = Qwen3Config(
+        hidden_size=1024,
+        intermediate_size=3072,
+        num_attention_heads=16,
+        num_key_value_heads=8,
+        head_dim=128,
+        rms_norm_eps=1e-6,
+        rope_parameters={"rope_type": "default", "rope_theta": 1_000_000.0},
+        attn_implementation="sdpa",  # with no mask given, HF's sdpa applies a causal one
+    )
+    hf_layer = HFQwen3DecoderLayer(config, layer_idx=0)
+    # Norm weights start as all ones, which would hide the two norms being swapped
+    torch.nn.init.normal_(hf_layer.input_layernorm.weight)
+    torch.nn.init.normal_(hf_layer.post_attention_layernorm.weight)
+    layer = Qwen3DecoderLayer()
+    layer.load_state_dict(hf_layer.state_dict())
+    hidden_states = torch.randn(2, 5, 1024)
+    position_ids = torch.arange(5)[None]
+    hf_position_embeddings = HFQwen3RotaryEmbedding(config)(hidden_states, position_ids)
+    position_embeddings = Qwen3RotaryEmbedding()(hidden_states, position_ids)
+
+    with torch.no_grad():
+        hf_output = hf_layer(hidden_states, position_embeddings=hf_position_embeddings)
+        output = layer(hidden_states, position_embeddings=position_embeddings)
 
     torch.testing.assert_close(output, hf_output, rtol=0, atol=1e-5)
