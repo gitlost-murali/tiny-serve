@@ -57,14 +57,16 @@ class Qwen3Attention(torch.nn.Module):
 class Qwen3MLP(torch.nn.Module):
     def __init__(self, input_dim: int, up_proj: int, output_dim: int):
         super().__init__()
-        self.fc1 = torch.nn.Linear(input_dim, up_proj)
-        self.fc2 = torch.nn.Linear(up_proj, output_dim)
-        self.activation = torch.nn.GELU()
+        self.gate_proj = torch.nn.Linear(input_dim, up_proj, bias=False)
+        self.up_proj = torch.nn.Linear(input_dim, up_proj, bias=False)
+        self.down_proj = torch.nn.Linear(up_proj, output_dim, bias=False)
+        self.act_fn = torch.nn.SiLU()
 
     def forward(self, hidden_states: torch.FloatTensor) -> torch.FloatTensor:
-        hidden_states = self.fc1(hidden_states)
-        hidden_states = self.activation(hidden_states)
-        hidden_states = self.fc2(hidden_states)
+        hidden_states = self.gate_proj(hidden_states)
+        hidden_states = self.act_fn(hidden_states)
+        hidden_states = self.up_proj(hidden_states)
+        hidden_states = self.down_proj(hidden_states)
         return hidden_states
 
 
