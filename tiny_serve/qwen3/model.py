@@ -80,8 +80,11 @@ class Qwen3RMSNorm(torch.nn.Module):
         self.weight = torch.nn.Parameter(torch.ones(dim))
         self.variance_epsilon = eps
 
-    def forward(self, hidden_states: torch.FloatTensor) -> torch.FloatTensor:
-        return hidden_states
+    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        hidden_states = hidden_states.to(torch.float32)
+        variance = torch.rsqrt(hidden_states.pow(2).mean(-1, keepdim=True) + self.variance_epsilon)
+        hidden_states = hidden_states * variance
+        return self.weight * hidden_states
 
 
 def load_weights(model: torch.nn.Module, repo_id: str = "Qwen/Qwen3-0.6B") -> None:
