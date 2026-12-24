@@ -35,12 +35,24 @@ class Qwen3DecoderLayer(torch.nn.Module):
         self.input_layernorm = Qwen3RMSNorm(dim=1024, eps=1e-6)
         self.post_attention_layernorm = Qwen3RMSNorm(dim=1024, eps=1e-6)
 
-    def forward(self, hidden_states: torch.FloatTensor, attention_mask=None) -> torch.FloatTensor:
-        # Self-attention
-        hidden_states, _ = self.self_attn(hidden_states, attn_mask=attention_mask)
+    def forward(
+        self, hidden_states: torch.FloatTensor, attention_mask=None, position_embeddings=None
+    ) -> torch.FloatTensor:
+        residual = hidden_states
+        hidden_states = self.input_layernorm(hidden_states)
 
-        # Feed-forward
+        # Self-attention
+        hidden_states, _ = self.self_attn(
+            hidden_states, attn_mask=attention_mask, position_embeddings=position_embeddings
+        )
+
+        hidden_states = residual + hidden_states
+
+        # fully connected
+        residual = hidden_states
+        hidden_states = self.post_attention_layernorm(hidden_states)
         hidden_states = self.mlp(hidden_states)
+        hidden_states = residual + hidden_states
 
         return hidden_states
 
