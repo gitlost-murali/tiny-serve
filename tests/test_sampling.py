@@ -1,0 +1,27 @@
+import torch
+
+from tiny_serve.sampling import sample
+
+
+def test_temperature_zero_picks_the_most_likely_token():
+    logits = torch.tensor([[1.0, 4.0, 2.0, 3.0], [3.0, 1.0, 4.0, 2.0]])
+
+    next_token = sample(logits, temperature=0)
+
+    assert next_token.tolist() == [[1], [2]]
+
+
+def test_temperature_changes_how_often_each_token_is_picked():
+    torch.manual_seed(0)
+    logits = torch.tensor([[4.0, 3.0, 2.0, 1.0]]).repeat(20_000, 1)
+    # the row is repeated 20k times -> (20_000, 4)
+    for temperature, expected in [
+        (0.5, [0.865, 0.117, 0.016, 0.002]),
+        (1.0, [0.644, 0.237, 0.087, 0.032]),
+        (2.0, [0.455, 0.276, 0.167, 0.102]),
+    ]:
+        next_token = sample(logits, temperature=temperature)
+
+        assert next_token.shape == (20_000, 1)
+        how_often = torch.bincount(next_token.flatten(), minlength=4) / 20_000
+        torch.testing.assert_close(how_often, torch.tensor(expected), atol=0.02, rtol=0)
