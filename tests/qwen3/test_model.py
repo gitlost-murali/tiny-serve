@@ -49,6 +49,9 @@ def tiny_random_model() -> Qwen3ForCausalLM_own:
     with torch.device("meta"):
         model = Qwen3ForCausalLM_own()
     model.layers = model.layers[:2]
+    # A vocabulary of 1000 instead of 151936, so there are far fewer weights to fill
+    model.embed_tokens = torch.nn.Embedding(1000, 1024, device="meta")
+    model.lm_head.weight = model.embed_tokens.weight
     model.to_empty(device="cpu")
     # to_empty leaves junk in the weights. Norm weights start at 1, the rest random.
     for param in model.parameters():
@@ -89,3 +92,18 @@ def test_generate_matches_loop_without_cache():
             expected = torch.cat([expected, next_token], dim=-1)
 
     assert model.generate(prompt, max_new_tokens=4).tolist() == expected.tolist()
+
+
+def test_generate_stops_at_end_token():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    prompt = torch.randint(0, 1000, (1, 5))
+
+    # Nothing stops this one, so it writes all 4 tokens
+    fully_generated_text = model.generate(prompt, max_new_tokens=4)
+
+    # Say the 2nd new token is the end token. It should be the last one in the output.
+    end_token_id = fully_generated_text[0][6].item()
+    stopped = model.generate(prompt, max_new_tokens=4, end_token_id=end_token_id)
+
+    assert stopped.tolist() == fully_generated_text[:, :7].tolist()
