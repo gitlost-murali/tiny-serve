@@ -17,7 +17,7 @@ def model():
 def test_forward_returns_logits_for_every_token(model):
     input_ids = torch.zeros((2, 5), dtype=torch.long, device="meta")
 
-    logits = model(input_ids)
+    logits, _ = model(input_ids, kv_cache=[None] * len(model.layers))
 
     assert logits.shape == (2, 5, VOCAB_SIZE)
 
@@ -36,9 +36,40 @@ def test_attention_with_cache_matches_without():
         expected, _ = attention(hidden_states, position_embeddings=(cos, sin))
 
         # First 4 tokens, then the 5th alone with the cache
-        _, cache = attention(hidden_states[:, :4], position_embeddings=(cos[:, :4], sin[:, :4]))
+        _, kv_cache = attention(hidden_states[:, :4], position_embeddings=(cos[:, :4], sin[:, :4]))
         last, _ = attention(
-            hidden_states[:, 4:], position_embeddings=(cos[:, 4:], sin[:, 4:]), cache=cache
+            hidden_states[:, 4:], position_embeddings=(cos[:, 4:], sin[:, 4:]), kv_cache=kv_cache
         )
+
+    torch.testing.assert_close(last, expected[:, 4:], rtol=0, atol=1e-5)
+
+
+def tiny_random_model() -> Qwen3ForCausalLM_own:
+    """A 2-layer model with random weights, small enough to run on the CPU."""
+    with torch.device("meta"):
+        model = Qwen3ForCausalLM_own()
+    model.layers = model.layers[:2]
+    model.to_empty(device="cpu")
+    # to_empty leaves junk in the weights. Norm weights start at 1, the rest random.
+    for param in model.parameters():
+        if param.dim() == 1:
+            torch.nn.init.ones_(param)
+        else:
+            torch.nn.init.normal_(param, std=0.02)
+    model.rotary_embedding = Qwen3RotaryEmbedding()
+    return model
+
+
+def test_model_with_cache_matches_without():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    input_ids = torch.randint(0, 1000, (1, 5))
+
+    with torch.no_grad():
+        expected, _ = model(input_ids, kv_cache=[None] * 2)
+
+        # First 4 tokens, then the 5th alone with the cache
+        _, kv_cache = model(input_ids[:, :4], kv_cache=[None] * 2)
+        last, _ = model(input_ids[:, 4:], kv_cache=kv_cache)
 
     torch.testing.assert_close(last, expected[:, 4:], rtol=0, atol=1e-5)
