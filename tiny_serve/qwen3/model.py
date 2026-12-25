@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Self
 
 import torch
@@ -6,6 +7,19 @@ from safetensors.torch import load_file
 from transformers import AutoTokenizer
 
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding, apply_rotary_pos_emb
+
+
+@dataclass
+class KVCache:
+    """A cache for the key and value tensors of the attention layers."""
+
+    k: torch.Tensor
+    v: torch.Tensor
+
+    def update(self, new_k: torch.Tensor, new_v: torch.Tensor) -> None:
+        """Append new key and value tensors to the cache."""
+        self.k = torch.cat([self.k, new_k], dim=2)  # along token dim
+        self.v = torch.cat([self.v, new_v], dim=2)
 
 
 class Qwen3ForCausalLM_own(torch.nn.Module):
@@ -20,23 +34,32 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         self.norm = Qwen3RMSNorm(dim=1024, eps=1e-6)
         self.rotary_embedding = Qwen3RotaryEmbedding()
 
-    def forward(self, input_ids: torch.LongTensor, attention_mask=None) -> torch.FloatTensor:
+    def forward(
+        self, input_ids: torch.Tensor, kv_cache: list[KVCache | None], attention_mask=None
+    ) -> tuple[torch.Tensor, list[KVCache]]:
         hidden_states = self.embed_tokens(input_ids)
 
         # position embeddings
         seq_len = input_ids.shape[1]
-        position_ids = torch.arange(seq_len, device=input_ids.device).unsqueeze(
-            0
-        )  # gives shape (1, seq_len)
+
+        kv_cache_len = 0 if kv_cache == [None] * len(self.layers) else kv_cache[0].k.shape[2]
+
+        position_ids = torch.arange(
+            start=kv_cache_len, end=kv_cache_len + seq_len, device=input_ids.device
+        ).unsqueeze(0)  # gives shape (1, seq_len)
         position_embeddings = self.rotary_embedding(hidden_states, position_ids)
 
-        for layer in self.layers:
-            hidden_states = layer(hidden_states, position_embeddings=position_embeddings)
+        for layer_idx, layer in enumerate(self.layers):
+            kv_layer_cache = kv_cache[layer_idx] if kv_cache[layer_idx] is not None else None
+            hidden_states, kv_layer_cache = layer(
+                hidden_states, position_embeddings=position_embeddings, kv_cache=kv_layer_cache
+            )
+            kv_cache[layer_idx] = kv_layer_cache
 
         hidden_states = self.norm(hidden_states)
 
         logits = self.lm_head(hidden_states)
-        return logits  # bz, seq_len, vocab_size
+        return logits, kv_cache  # bz, seq_len, vocab_size
 
     @classmethod
     def from_hf(cls, repo_id: str = "Qwen/Qwen3-0.6B") -> Self:
@@ -61,14 +84,19 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
     @torch.no_grad()
     def generate(
         self,
-        input_ids: torch.LongTensor,
+        input_ids: torch.Tensor,
         max_new_tokens: int = 20,
-    ) -> torch.LongTensor:
+    ) -> torch.Tensor:
         """Generate tokens autoregressively."""
+        kv_cache: list[KVCache | None] = [None] * len(self.layers)
         for _ in range(max_new_tokens):
-            logits = self(input_ids)  # bz, seq_len, vocab_size
-            # now, we want to take last token by logits[:, -1, :], and sample from it
+            if kv_cache != [None] * len(self.layers):
+                input_ids = input_ids[:, -1, :].unsqueeze(1)
+
+            logits, kv_cache = self(input_ids, kv_cache=kv_cache)  # bz, seq_len, vocab_size
+
             next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
+
             input_ids = torch.cat([input_ids, next_token], dim=-1)
         return input_ids
 
@@ -84,14 +112,21 @@ class Qwen3DecoderLayer(torch.nn.Module):
         self.post_attention_layernorm = Qwen3RMSNorm(dim=1024, eps=1e-6)
 
     def forward(
-        self, hidden_states: torch.FloatTensor, attention_mask=None, position_embeddings=None
-    ) -> torch.FloatTensor:
+        self,
+        hidden_states: torch.Tensor,
+        attention_mask=None,
+        position_embeddings=None,
+        kv_cache: KVCache | None = None,
+    ) -> tuple[torch.Tensor, KVCache]:
         residual = hidden_states
         hidden_states = self.input_layernorm(hidden_states)
 
         # Self-attention
-        hidden_states, _ = self.self_attn(
-            hidden_states, attn_mask=attention_mask, position_embeddings=position_embeddings
+        hidden_states, kv_cache = self.self_attn(
+            hidden_states,
+            attn_mask=attention_mask,
+            position_embeddings=position_embeddings,
+            kv_cache=kv_cache,
         )
 
         hidden_states = residual + hidden_states
@@ -102,7 +137,7 @@ class Qwen3DecoderLayer(torch.nn.Module):
         hidden_states = self.mlp(hidden_states)
         hidden_states = residual + hidden_states
 
-        return hidden_states
+        return hidden_states, kv_cache
 
 
 class Qwen3Attention(torch.nn.Module):
@@ -116,14 +151,22 @@ class Qwen3Attention(torch.nn.Module):
         self.q_norm = Qwen3RMSNorm(dim=self.head_dim, eps=1e-6)
         self.k_norm = Qwen3RMSNorm(dim=self.head_dim, eps=1e-6)
 
-    def forward(self, hidden_states: torch.FloatTensor, attn_mask=None, position_embeddings=None):
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        attn_mask=None,
+        position_embeddings=None,
+        kv_cache: KVCache | None = None,
+    ) -> tuple[torch.Tensor, KVCache | None]:
         batch_size, seq_len, hidden_dim = hidden_states.size()
         q = self.q_proj(hidden_states)
         k = self.k_proj(hidden_states)
         v = self.v_proj(hidden_states)
 
         q = q.view(batch_size, seq_len, -1, self.head_dim).transpose(1, 2)
-        k = k.view(batch_size, seq_len, -1, self.head_dim).transpose(1, 2)
+        k = k.view(batch_size, seq_len, -1, self.head_dim).transpose(
+            1, 2
+        )  # bz, num_heads, seq_len, 128
         v = v.view(batch_size, seq_len, -1, self.head_dim).transpose(1, 2)
 
         q = self.q_norm(q)
@@ -133,6 +176,13 @@ class Qwen3Attention(torch.nn.Module):
         if position_embeddings is not None:
             cos, sin = position_embeddings
             q, k = apply_rotary_pos_emb(q, k, cos, sin)
+
+        if kv_cache is None:
+            kv_cache = KVCache(k=k, v=v)
+        else:
+            kv_cache.update(new_k=k, new_v=v)
+            k = kv_cache.k
+            v = kv_cache.v
 
         k = k.repeat_interleave(2, dim=1)  # bz, 16, seq-len, 128
         v = v.repeat_interleave(2, dim=1)  # bz, 16, seq-len, 128
@@ -154,7 +204,7 @@ class Qwen3Attention(torch.nn.Module):
 
         hidden_states = self.o_proj(attn_output.transpose(1, 2).reshape(batch_size, seq_len, -1))
 
-        return hidden_states, None
+        return hidden_states, kv_cache
 
 
 class Qwen3MLP(torch.nn.Module):
@@ -165,7 +215,7 @@ class Qwen3MLP(torch.nn.Module):
         self.down_proj = torch.nn.Linear(up_proj, output_dim, bias=False)
         self.act_fn = torch.nn.SiLU()
 
-    def forward(self, hidden_states: torch.FloatTensor) -> torch.FloatTensor:
+    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         up_proj = self.up_proj(hidden_states)
         gate_proj = self.act_fn(self.gate_proj(hidden_states))
         hidden_states = gate_proj * up_proj
