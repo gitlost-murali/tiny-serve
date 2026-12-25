@@ -31,7 +31,8 @@ def test_matches_hf():
     with torch.no_grad():
         hf_outputs = hf_model(input_ids, output_hidden_states=True)
         embeddings = model.embed_tokens(input_ids)
-        logits = model(input_ids)
+        kv_cache = [None] * len(model.layers)
+        logits, _kv_cache = model(input_ids, kv_cache=kv_cache)
 
     # hidden_states[0] is what goes into the first decoder layer
     torch.testing.assert_close(embeddings, hf_outputs.hidden_states[0])
@@ -116,6 +117,6 @@ def test_decoder_layer_matches_hf():
 
     with torch.no_grad():
         hf_output = hf_layer(hidden_states, position_embeddings=hf_position_embeddings)
-        output = layer(hidden_states, position_embeddings=position_embeddings)
+        output, _ = layer(hidden_states, position_embeddings=position_embeddings)
 
     torch.testing.assert_close(output, hf_output, rtol=0, atol=1e-5)
