@@ -22,7 +22,7 @@ Full log and how it is measured: [notes/benchmarks.md](notes/benchmarks.md).
 | #   | Chapter                                                             | What it teaches                       | Measured by                                       |
 |-----|---------------------------------------------------------------------|---------------------------------------|---------------------------------------------------|
 | 01 ✅ | Forward pass from scratch (small Qwen3)                             | Architecture                          | Logits and greedy tokens match Hugging Face       |
-| 02  | KV cache + sampling                                                 | Prefill vs. decode                    | Time to first token, time per output token        |
+| 02 ✅ | KV cache + sampling                                                 | Prefill vs. decode                    | Time to first token, time per output token        |
 | 03  | Continuous batching + chunked prefill                               | Scheduling                            | Throughput and latency under load                 |
 | 04  | Paged KV                                                            | Memory management                     | KV memory wasted, max concurrent sequences        |
 | 05  | Prefix sharing for G samples per prompt                             | Copy-on-write KV blocks               | Memory saved per group                            |
