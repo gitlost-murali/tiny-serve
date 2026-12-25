@@ -37,3 +37,19 @@ def test_top_k_only_picks_from_the_k_best_tokens():
     # Only the scores 4 and 3 are left, and their chances add up to 1 again
     assert how_often[0] == 0 and how_often[2] == 0
     torch.testing.assert_close(how_often, torch.tensor([0, 0.731, 0, 0.269]), atol=0.02, rtol=0)
+
+
+def test_top_p_keeps_the_best_tokens_until_they_reach_p():
+    torch.manual_seed(0)
+    logits = torch.tensor([[1.0, 4.0, 2.0, 3.0]]).repeat(20_000, 1)
+
+    for top_p, expected in [
+        (0.5, [0, 1, 0, 0]),  # 0.644 is already enough
+        (0.8, [0, 0.731, 0, 0.269]),  # 0.644 is not enough, 0.644 + 0.237 is
+        (0.9, [0, 0.665, 0.090, 0.245]),  # needs a third token
+    ]:
+        next_token = sample(logits, temperature=1.0, top_p=top_p)
+
+        how_often = torch.bincount(next_token.flatten(), minlength=4) / 20_000
+        assert ((how_often > 0) == (torch.tensor(expected) > 0)).all()
+        torch.testing.assert_close(how_often, torch.tensor(expected).float(), atol=0.02, rtol=0)
