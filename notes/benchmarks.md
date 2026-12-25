@@ -16,9 +16,11 @@ Numbers move by 10-20% between runs, so ignore small changes.
 | Date | Change | TTFT | TPOT | Total | Tokens/s |
 |---|---|---|---|---|---|
 | 2026-12-24 | Baseline: float32, no KV cache | 42 ms | 102 ms | 20.38 s | 9.8 |
+| 2026-12-25 | KV cache | 44 ms | 38 ms | 7.51 s | 26.6 |
 
 ## Long prompt (489 tokens), 20 new tokens
 
 | Date | Change | TTFT | TPOT | Total | Tokens/s |
 |---|---|---|---|---|---|
 | 2026-12-24 | Baseline: float32, no KV cache | 338 ms | 359 ms | 7.16 s | 2.8 |
+| 2026-12-25 | KV cache | 307 ms | 37 ms | 1.01 s | 19.8 |
