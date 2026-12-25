@@ -73,3 +73,19 @@ def test_model_with_cache_matches_without():
         last, _ = model(input_ids[:, 4:], kv_cache=kv_cache)
 
     torch.testing.assert_close(last, expected[:, 4:], rtol=0, atol=1e-5)
+
+
+def test_generate_matches_loop_without_cache():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    prompt = torch.randint(0, 1000, (1, 5))
+
+    # The slow way: send the full text again for every new token
+    expected = prompt
+    with torch.no_grad():
+        for _ in range(4):
+            logits, _ = model(expected, kv_cache=[None] * 2)
+            next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
+            expected = torch.cat([expected, next_token], dim=-1)
+
+    assert model.generate(prompt, max_new_tokens=4).tolist() == expected.tolist()
