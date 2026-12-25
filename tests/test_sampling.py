@@ -25,3 +25,15 @@ def test_temperature_changes_how_often_each_token_is_picked():
         assert next_token.shape == (20_000, 1)
         how_often = torch.bincount(next_token.flatten(), minlength=4) / 20_000
         torch.testing.assert_close(how_often, torch.tensor(expected), atol=0.02, rtol=0)
+
+
+def test_top_k_only_picks_from_the_k_best_tokens():
+    torch.manual_seed(0)
+    logits = torch.tensor([[1.0, 4.0, 2.0, 3.0]]).repeat(20_000, 1)
+
+    next_token = sample(logits, temperature=1.0, top_k=2)
+
+    how_often = torch.bincount(next_token.flatten(), minlength=4) / 20_000
+    # Only the scores 4 and 3 are left, and their chances add up to 1 again
+    assert how_often[0] == 0 and how_often[2] == 0
+    torch.testing.assert_close(how_often, torch.tensor([0, 0.731, 0, 0.269]), atol=0.02, rtol=0)
