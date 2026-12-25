@@ -7,6 +7,7 @@ from safetensors.torch import load_file
 from transformers import AutoTokenizer
 
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding, apply_rotary_pos_emb
+from tiny_serve.sampling import sample
 
 
 @dataclass
@@ -87,13 +88,14 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         input_ids: torch.Tensor,
         max_new_tokens: int = 20,
         end_token_id: int | None = None,
+        temperature: float = 0,
     ) -> torch.Tensor:
         """Generate tokens autoregressively."""
         kv_cache: list[KVCache | None] = [None] * len(self.layers)
         next_input = input_ids
         for _ in range(max_new_tokens):
             logits, kv_cache = self(next_input, kv_cache=kv_cache)  # bz, seq_len, vocab_size
-            next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
+            next_token = sample(logits[:, -1, :], temperature=temperature)
             input_ids = torch.cat([input_ids, next_token], dim=1)
             next_input = next_token
 
