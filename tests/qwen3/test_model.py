@@ -1,6 +1,7 @@
 import pytest
 import torch
 
+from tiny_serve.kv_cache import SeatKVCache
 from tiny_serve.qwen3.model import Qwen3Attention, Qwen3ForCausalLM_own
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding
 
@@ -61,6 +62,11 @@ def tiny_random_model() -> Qwen3ForCausalLM_own:
             torch.nn.init.normal_(param, std=0.02)
     model.rotary_embedding = Qwen3RotaryEmbedding()
     return model
+
+
+def tiny_cache(num_seats: int = 1) -> SeatKVCache:
+    """An empty cache that fits tiny_random_model."""
+    return SeatKVCache(num_layers=2, num_seats=num_seats, max_len=8, num_heads=8, head_dim=128)
 
 
 def test_model_with_cache_matches_without():
@@ -162,3 +168,29 @@ def test_generate_batch_stops_each_prompt_at_its_own_end_token():
 
     assert stopped[0].tolist() == full[0, :7].tolist() + [end_token_id] * 2
     assert stopped[1].tolist() == full[1].tolist()
+
+
+def test_prompt_joins_in_a_used_seat():
+    model = tiny_random_model()
+    a, b, c = (torch.randint(0, 1000, (1, num_tokens)) for num_tokens in (4, 6, 3))
+    cache = tiny_cache(num_seats=2)
+
+    with torch.no_grad():
+        b_alone, _ = model(b, kv_cache=tiny_cache(), seats=[0])
+        c_alone, _ = model(c, kv_cache=tiny_cache(), seats=[0])
+
+        # A sits in seat 0 and B in seat 1
+        model(a, kv_cache=cache, seats=[0])
+        model(b[:, :5], kv_cache=cache, seats=[1])
+
+        # A leaves and C takes its seat. A's old tokens are still in there.
+        cache.lengths[0] = 0
+        c_prompt, _ = model(c[:, :2], kv_cache=cache, seats=[0])
+
+        # C and B get their next token in the same step
+        both, _ = model(torch.cat([c[:, 2:], b[:, 5:]]), kv_cache=cache, seats=[0, 1])
+
+    assert cache.lengths.tolist() == [3, 6]
+    torch.testing.assert_close(c_prompt, c_alone[:, :2], rtol=0, atol=1e-4)
+    torch.testing.assert_close(both[0], c_alone[0, 2:], rtol=0, atol=1e-4)
+    torch.testing.assert_close(both[1], b_alone[0, 5:], rtol=0, atol=1e-4)
