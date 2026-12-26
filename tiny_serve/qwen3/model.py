@@ -106,6 +106,11 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
             next_token = sample(logits[:, -1, :], temperature=temperature, top_k=top_k, top_p=top_p)
             input_ids = torch.cat([input_ids, next_token], dim=1)
             next_input = next_token
+            attention_mask = (
+                torch.cat([attention_mask, torch.ones_like(next_token)], dim=1)
+                if attention_mask is not None
+                else None
+            )
 
             if end_token_id is not None and next_token.item() == end_token_id:
                 break
@@ -210,7 +215,8 @@ class Qwen3Attention(torch.nn.Module):
             # attn_mask = bz, seq_len -> bz, 1, 1, seq_len
             mask = mask.repeat(batch_size, 1, 1, 1) | (attn_mask.unsqueeze(1).unsqueeze(2) == 0)
             # A pad must see itself. If its whole row is -inf, softmax gives nan.
-            itself = torch.eye(seq_len, dtype=torch.bool, device=hidden_states.device)
+            total_len = k.shape[2]  # cached + new
+            itself = torch.eye(total_len, dtype=torch.bool, device=hidden_states.device)[-seq_len:]
             mask = mask & ~itself
 
         # now, mask only the future tokens - the upper diagonal
