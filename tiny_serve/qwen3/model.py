@@ -53,7 +53,10 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         for layer_idx, layer in enumerate(self.layers):
             kv_layer_cache = kv_cache[layer_idx] if kv_cache[layer_idx] is not None else None
             hidden_states, kv_layer_cache = layer(
-                hidden_states, position_embeddings=position_embeddings, kv_cache=kv_layer_cache
+                hidden_states,
+                position_embeddings=position_embeddings,
+                kv_cache=kv_layer_cache,
+                attention_mask=attention_mask,
             )
             kv_cache[layer_idx] = kv_layer_cache
 
@@ -86,6 +89,7 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
     def generate(
         self,
         input_ids: torch.Tensor,
+        attention_mask: torch.Tensor | None = None,
         max_new_tokens: int = 20,
         end_token_id: int | None = None,
         temperature: float = 0,
@@ -96,7 +100,9 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         kv_cache: list[KVCache | None] = [None] * len(self.layers)
         next_input = input_ids
         for _ in range(max_new_tokens):
-            logits, kv_cache = self(next_input, kv_cache=kv_cache)  # bz, seq_len, vocab_size
+            logits, kv_cache = self(
+                next_input, kv_cache=kv_cache, attention_mask=attention_mask
+            )  # bz, seq_len, vocab_size
             next_token = sample(logits[:, -1, :], temperature=temperature, top_k=top_k, top_p=top_p)
             input_ids = torch.cat([input_ids, next_token], dim=1)
             next_input = next_token
@@ -198,6 +204,15 @@ class Qwen3Attention(torch.nn.Module):
         mask = torch.ones(seq_len, seq_len, dtype=torch.bool, device=hidden_states.device)
 
         mask = torch.triu(mask, diagonal=1)
+
+        if attn_mask is not None:
+            # mask = seq_len, seq_len -> bz, 1, seq_len, seq_len
+            # attn_mask = bz, seq_len -> bz, 1, 1, seq_len
+            mask = mask.repeat(batch_size, 1, 1, 1) | (attn_mask.unsqueeze(1).unsqueeze(2) == 0)
+            # A pad must see itself. If its whole row is -inf, softmax gives nan.
+            itself = torch.eye(seq_len, dtype=torch.bool, device=hidden_states.device)
+            mask = mask & ~itself
+
         # now, mask only the future tokens - the upper diagonal
         qk_attn_scores = qk_attn_scores.masked_fill(mask, float("-inf"))
 
