@@ -107,3 +107,23 @@ def test_generate_stops_at_end_token():
     stopped = model.generate(prompt, max_new_tokens=4, end_token_id=end_token_id)
 
     assert stopped.tolist() == fully_generated_text[:, :7].tolist()
+
+
+def test_padded_batch_matches_each_prompt_alone():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    short = torch.randint(1, 1000, (1, 3))
+    long = torch.randint(1, 1000, (1, 5))
+
+    # Two pads on the left make the short prompt as long as the other one
+    pads = torch.zeros((1, 2), dtype=torch.long)
+    batch = torch.cat([torch.cat([pads, short], dim=1), long])
+    attention_mask = torch.tensor([[0, 0, 1, 1, 1], [1, 1, 1, 1, 1]])  # 0 = pad
+
+    with torch.no_grad():
+        short_alone, _ = model(short, kv_cache=[None] * 2)
+        long_alone, _ = model(long, kv_cache=[None] * 2)
+        together, _ = model(batch, kv_cache=[None] * 2, attention_mask=attention_mask)
+
+    torch.testing.assert_close(together[1:], long_alone, rtol=0, atol=1e-5)
+    torch.testing.assert_close(together[:1, 2:], short_alone, rtol=0, atol=1e-5)
