@@ -24,3 +24,18 @@ Numbers move by 10-20% between runs, so ignore small changes.
 |---|---|---|---|---|---|
 | 2026-12-24 | Baseline: float32, no KV cache | 338 ms | 359 ms | 7.16 s | 2.8 |
 | 2026-12-25 | KV cache | 307 ms | 37 ms | 1.01 s | 19.8 |
+
+## Many prompts together (14 tokens each), 50 new tokens
+
+Plain batching: the same prompt copied N times, 2026-12-26. Run `uv run python benchmarks/batch.py`.
+
+| Prompts | TTFT | TPOT | Tokens/s, all prompts together |
+|---|---|---|---|
+| 1 | 35 ms | 34 ms | 29 |
+| 2 | 37 ms | 33 ms | 61 |
+| 4 | 42 ms | 33 ms | 121 |
+| 8 | 80 ms | 33 ms | 236 |
+| 16 | 131 ms | 35 ms | 431 |
+| 32 | 251 ms | 44 ms | 661 |
+
+One step takes about the same time for 1 or 16 prompts. At 32 it starts to get slower.
