@@ -145,3 +145,21 @@ def test_generate_padded_batch_matches_each_prompt_alone():
 
     assert together[1].tolist() == long_alone[0].tolist()
     assert together[0, 2:].tolist() == short_alone[0].tolist()
+
+
+def test_generate_batch_stops_each_prompt_at_its_own_end_token():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    batch = torch.randint(1, 1000, (2, 5))
+
+    # Nothing stops this one, so both prompts write all 4 tokens
+    full = model.generate(batch, max_new_tokens=4)
+
+    # Say the 2nd new token of the first prompt is the end token. The other prompt never writes it.
+    end_token_id = full[0, 6].item()
+    assert end_token_id not in full[1]
+    stopped = model.generate(batch, max_new_tokens=4, end_token_id=end_token_id)
+
+    # The first prompt is done, so the rest of its row is filled with the end token
+    assert stopped[0].tolist() == full[0, :7].tolist() + [end_token_id] * 2
+    assert stopped[1].tolist() == full[1].tolist()
