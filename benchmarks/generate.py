@@ -8,7 +8,8 @@ import time
 
 import torch
 
-from tiny_serve.qwen3.model import Qwen3ForCausalLM_own, Qwen3Tokenizer
+from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
+from tiny_serve.qwen3.tokenizer import Qwen3Tokenizer
 
 RUNS = 2
 

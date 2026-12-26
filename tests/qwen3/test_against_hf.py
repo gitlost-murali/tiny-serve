@@ -14,9 +14,9 @@ from tiny_serve.qwen3.model import (
     Qwen3ForCausalLM_own,
     Qwen3MLP,
     Qwen3RMSNorm,
-    Qwen3Tokenizer,
 )
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding
+from tiny_serve.qwen3.tokenizer import Qwen3Tokenizer
 
 
 @pytest.mark.integration

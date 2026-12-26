@@ -3,7 +3,6 @@ from typing import Self
 import torch
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
-from transformers import AutoTokenizer
 
 from tiny_serve.kv_cache import SeatKVCache
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding, apply_rotary_pos_emb
@@ -268,30 +267,3 @@ class Qwen3RMSNorm(torch.nn.Module):
         variance = torch.rsqrt(hidden_states.pow(2).mean(-1, keepdim=True) + self.variance_epsilon)
         hidden_states = hidden_states * variance
         return (self.weight * hidden_states).to(hidden_states_dtype)
-
-
-class Qwen3Tokenizer:
-    def __init__(self, model_name_or_path: str = "Qwen/Qwen3-0.6B"):
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name_or_path)
-
-    def tokenize(self, prompt: str):
-        messages = [{"role": "user", "content": prompt}]
-        text = self.tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True, enable_thinking=True
-        )
-        return self.tokenizer([text], return_tensors="pt")
-
-    def decode(self, output_ids, skip_special_tokens=True):
-        return self.tokenizer.decode(output_ids, skip_special_tokens=skip_special_tokens)
-
-
-if __name__ == "__main__":
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = Qwen3ForCausalLM_own.from_hf().to(device)
-    print(f"running on {next(model.parameters()).device}")
-    with torch.no_grad():
-        qwen3_tokenizer = Qwen3Tokenizer()
-        input_ids = qwen3_tokenizer.tokenize("Hello, I am an NPC")
-        outputs = model.generate(input_ids["input_ids"].to(device), max_new_tokens=20)
-        text_output = qwen3_tokenizer.decode(outputs, skip_special_tokens=False)
-        print(text_output)
