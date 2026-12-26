@@ -39,3 +39,9 @@ Plain batching: the same prompt copied N times, 2026-12-26. Run `uv run python b
 | 32 | 251 ms | 44 ms | 661 |
 
 One step takes about the same time for 1 or 16 prompts. At 32 it starts to get slower.
+
+TTFT grows much sooner than TPOT. The first step reads the whole prompt of every prompt: 32 prompts x 14 tokens = 448 tokens in one pass. Later steps read only one new token per prompt, so 32 tokens.
+
+448 tokens here take 251 ms. The long prompt above (489 tokens, one prompt) takes 307 ms. So the GPU only cares about how many tokens are in the pass, not how they are split into prompts.
+
+Up to 4 prompts (56 tokens) the GPU has spare room, so TTFT stays near 35 ms. From 8 prompts on it is full, and double the tokens means about double the time.
