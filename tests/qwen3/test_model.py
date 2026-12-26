@@ -127,3 +127,21 @@ def test_padded_batch_matches_each_prompt_alone():
 
     torch.testing.assert_close(together[1:], long_alone, rtol=0, atol=1e-5)
     torch.testing.assert_close(together[:1, 2:], short_alone, rtol=0, atol=1e-5)
+
+
+def test_generate_padded_batch_matches_each_prompt_alone():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    short = torch.randint(1, 1000, (1, 3))
+    long = torch.randint(1, 1000, (1, 5))
+
+    pads = torch.zeros((1, 2), dtype=torch.long)
+    batch = torch.cat([torch.cat([pads, short], dim=1), long])
+    attention_mask = torch.tensor([[0, 0, 1, 1, 1], [1, 1, 1, 1, 1]])  # 0 = pad
+
+    short_alone = model.generate(short, max_new_tokens=4)
+    long_alone = model.generate(long, max_new_tokens=4)
+    together = model.generate(batch, attention_mask=attention_mask, max_new_tokens=4)
+
+    assert together[1].tolist() == long_alone[0].tolist()
+    assert together[0, 2:].tolist() == short_alone[0].tolist()
