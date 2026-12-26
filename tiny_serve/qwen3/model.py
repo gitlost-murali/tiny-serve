@@ -98,12 +98,21 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
     ) -> torch.Tensor:
         """Generate tokens autoregressively."""
         kv_cache: list[KVCache | None] = [None] * len(self.layers)
+        finished = torch.zeros(input_ids.shape[0], 1, dtype=torch.bool, device=input_ids.device)
+
         next_input = input_ids
+
         for _ in range(max_new_tokens):
             logits, kv_cache = self(
                 next_input, kv_cache=kv_cache, attention_mask=attention_mask
             )  # bz, seq_len, vocab_size
+
             next_token = sample(logits[:, -1, :], temperature=temperature, top_k=top_k, top_p=top_p)
+
+            if end_token_id is not None:
+                finished = finished | (next_token == end_token_id)
+                next_token = next_token.masked_fill(finished, end_token_id)
+
             input_ids = torch.cat([input_ids, next_token], dim=1)
             next_input = next_token
             attention_mask = (
@@ -112,7 +121,7 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
                 else None
             )
 
-            if end_token_id is not None and next_token.item() == end_token_id:
+            if end_token_id is not None and finished.all():
                 break
         return input_ids
 
