@@ -7,6 +7,7 @@ from transformers.models.qwen3.modeling_qwen3 import Qwen3MLP as HFQwen3MLP
 from transformers.models.qwen3.modeling_qwen3 import Qwen3RMSNorm as HFQwen3RMSNorm
 from transformers.models.qwen3.modeling_qwen3 import Qwen3RotaryEmbedding as HFQwen3RotaryEmbedding
 
+from tiny_serve.kv_cache import SeatKVCache
 from tiny_serve.qwen3.model import (
     Qwen3Attention,
     Qwen3DecoderLayer,
@@ -31,8 +32,10 @@ def test_matches_hf():
     with torch.no_grad():
         hf_outputs = hf_model(input_ids, output_hidden_states=True)
         embeddings = model.embed_tokens(input_ids)
-        kv_cache = [None] * len(model.layers)
-        logits, _kv_cache = model(input_ids, kv_cache=kv_cache)
+        cache = SeatKVCache(
+            num_layers=28, num_seats=1, max_len=input_ids.shape[1], num_heads=8, head_dim=128
+        )
+        logits, _ = model(input_ids, kv_cache=cache, seats=[0])
 
     # hidden_states[0] is what goes into the first decoder layer
     torch.testing.assert_close(embeddings, hf_outputs.hidden_states[0])
@@ -85,10 +88,12 @@ def test_attention_matches_hf():
     position_ids = torch.arange(5)[None]
     hf_position_embeddings = HFQwen3RotaryEmbedding(config)(hidden_states, position_ids)
     position_embeddings = Qwen3RotaryEmbedding()(hidden_states, position_ids)
+    cache = SeatKVCache(num_layers=1, num_seats=2, max_len=5, num_heads=8, head_dim=128)
+    mask = torch.ones(1, 1, 5, 5, dtype=torch.bool).triu(diagonal=1)  # True = hide
 
     with torch.no_grad():
         hf_output, _ = hf_attention(hidden_states, hf_position_embeddings, attention_mask=None)
-        output, _ = attention(hidden_states, position_embeddings=position_embeddings)
+        output, _ = attention(hidden_states, cache, 0, [0, 1], mask, position_embeddings)
 
     torch.testing.assert_close(output, hf_output, rtol=0, atol=1e-5)
 
@@ -114,9 +119,11 @@ def test_decoder_layer_matches_hf():
     position_ids = torch.arange(5)[None]
     hf_position_embeddings = HFQwen3RotaryEmbedding(config)(hidden_states, position_ids)
     position_embeddings = Qwen3RotaryEmbedding()(hidden_states, position_ids)
+    cache = SeatKVCache(num_layers=1, num_seats=2, max_len=5, num_heads=8, head_dim=128)
+    mask = torch.ones(1, 1, 5, 5, dtype=torch.bool).triu(diagonal=1)  # True = hide
 
     with torch.no_grad():
         hf_output = hf_layer(hidden_states, position_embeddings=hf_position_embeddings)
-        output, _ = layer(hidden_states, position_embeddings=position_embeddings)
+        output, _ = layer(hidden_states, cache, 0, [0, 1], mask, position_embeddings)
 
     torch.testing.assert_close(output, hf_output, rtol=0, atol=1e-5)

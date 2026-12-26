@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from typing import Self
 
 import torch
@@ -6,21 +5,9 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from transformers import AutoTokenizer
 
+from tiny_serve.kv_cache import SeatKVCache
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding, apply_rotary_pos_emb
 from tiny_serve.sampling import sample
-
-
-@dataclass
-class KVCache:
-    """A cache for the key and value tensors of the attention layers."""
-
-    k: torch.Tensor
-    v: torch.Tensor
-
-    def update(self, new_k: torch.Tensor, new_v: torch.Tensor) -> None:
-        """Append new key and value tensors to the cache."""
-        self.k = torch.cat([self.k, new_k], dim=2)  # along token dim
-        self.v = torch.cat([self.v, new_v], dim=2)
 
 
 class Qwen3ForCausalLM_own(torch.nn.Module):
@@ -36,29 +23,38 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         self.rotary_embedding = Qwen3RotaryEmbedding()
 
     def forward(
-        self, input_ids: torch.Tensor, kv_cache: list[KVCache | None], attention_mask=None
-    ) -> tuple[torch.Tensor, list[KVCache]]:
+        self,
+        input_ids: torch.Tensor,
+        kv_cache: SeatKVCache,
+        seats: list[int],
+    ) -> tuple[torch.Tensor, SeatKVCache]:
+        """Return the logits for each token in the input_ids, and the updated kv_cache."""
         hidden_states = self.embed_tokens(input_ids)
 
-        # position embeddings
         seq_len = input_ids.shape[1]
+        position_ids = kv_cache.lengths[seats].unsqueeze(1) + torch.arange(seq_len)
 
-        kv_cache_len = 0 if kv_cache == [None] * len(self.layers) else kv_cache[0].k.shape[2]
+        total_len = int(kv_cache.lengths[seats].max()) + seq_len
+        slots = torch.arange(total_len)
+        attention_mask = slots > position_ids.unsqueeze(2)  # rows, seq_len, total_len
+        attention_mask = attention_mask.unsqueeze(1)  # rows, 1, seq_len, total_len (1 = all heads)
 
-        position_ids = torch.arange(
-            start=kv_cache_len, end=kv_cache_len + seq_len, device=input_ids.device
-        ).unsqueeze(0)  # gives shape (1, seq_len)
+        position_ids = position_ids.to(input_ids.device)
+        attention_mask = attention_mask.to(input_ids.device)
+
         position_embeddings = self.rotary_embedding(hidden_states, position_ids)
 
         for layer_idx, layer in enumerate(self.layers):
-            kv_layer_cache = kv_cache[layer_idx] if kv_cache[layer_idx] is not None else None
-            hidden_states, kv_layer_cache = layer(
+            hidden_states, _ = layer(
                 hidden_states,
                 position_embeddings=position_embeddings,
-                kv_cache=kv_layer_cache,
+                kv_cache=kv_cache,
+                layer_idx=layer_idx,
                 attention_mask=attention_mask,
+                seats=seats,
             )
-            kv_cache[layer_idx] = kv_layer_cache
+
+        kv_cache.advance(seats, num_tokens=seq_len)
 
         hidden_states = self.norm(hidden_states)
 
@@ -97,32 +93,46 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         top_p: float | None = None,
     ) -> torch.Tensor:
         """Generate tokens autoregressively."""
-        kv_cache: list[KVCache | None] = [None] * len(self.layers)
-        finished = torch.zeros(input_ids.shape[0], 1, dtype=torch.bool, device=input_ids.device)
+        batch_size, prompt_len = input_ids.shape
+        seats = list(range(batch_size))
+        kv_cache = SeatKVCache(
+            num_layers=len(self.layers),
+            num_seats=batch_size,
+            max_len=prompt_len + max_new_tokens,
+            num_heads=8,
+            head_dim=128,
+            device=input_ids.device,
+        )
+        finished = torch.zeros(batch_size, 1, dtype=torch.bool, device=input_ids.device)
 
-        next_input = input_ids
+        # Read the prompts
+        if attention_mask is None:
+            logits, _ = self(input_ids, kv_cache, seats)
+            last_logits = logits[:, -1, :]
+        else:
+            # The lengths differ, so each prompt goes to its seat alone and without its pads
+            rows = []
+            for seat in seats:
+                prompt = input_ids[seat][attention_mask[seat] == 1].unsqueeze(0)
+                logits, _ = self(prompt, kv_cache, [seat])
+                rows.append(logits[:, -1, :])
+            last_logits = torch.cat(rows)
 
-        for _ in range(max_new_tokens):
-            logits, kv_cache = self(
-                next_input, kv_cache=kv_cache, attention_mask=attention_mask
-            )  # bz, seq_len, vocab_size
-
-            next_token = sample(logits[:, -1, :], temperature=temperature, top_k=top_k, top_p=top_p)
+        for step in range(max_new_tokens):
+            next_token = sample(last_logits, temperature=temperature, top_k=top_k, top_p=top_p)
 
             if end_token_id is not None:
                 finished = finished | (next_token == end_token_id)
                 next_token = next_token.masked_fill(finished, end_token_id)
 
             input_ids = torch.cat([input_ids, next_token], dim=1)
-            next_input = next_token
-            attention_mask = (
-                torch.cat([attention_mask, torch.ones_like(next_token)], dim=1)
-                if attention_mask is not None
-                else None
-            )
 
             if end_token_id is not None and finished.all():
                 break
+            if step == max_new_tokens - 1:
+                break
+            logits, _ = self(next_token, kv_cache, seats)
+            last_logits = logits[:, -1, :]
         return input_ids
 
 
@@ -139,10 +149,12 @@ class Qwen3DecoderLayer(torch.nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
-        attention_mask=None,
-        position_embeddings=None,
-        kv_cache: KVCache | None = None,
-    ) -> tuple[torch.Tensor, KVCache]:
+        kv_cache: SeatKVCache,
+        layer_idx: int,
+        seats: list[int],
+        attention_mask: torch.Tensor,
+        position_embeddings: tuple[torch.Tensor, torch.Tensor],
+    ) -> tuple[torch.Tensor, SeatKVCache]:
         residual = hidden_states
         hidden_states = self.input_layernorm(hidden_states)
 
@@ -152,6 +164,8 @@ class Qwen3DecoderLayer(torch.nn.Module):
             attn_mask=attention_mask,
             position_embeddings=position_embeddings,
             kv_cache=kv_cache,
+            layer_idx=layer_idx,
+            seats=seats,
         )
 
         hidden_states = residual + hidden_states
@@ -179,10 +193,12 @@ class Qwen3Attention(torch.nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
-        attn_mask=None,
-        position_embeddings=None,
-        kv_cache: KVCache | None = None,
-    ) -> tuple[torch.Tensor, KVCache | None]:
+        kv_cache: SeatKVCache,
+        layer_idx: int,
+        seats: list[int],
+        attn_mask: torch.Tensor,
+        position_embeddings: tuple[torch.Tensor, torch.Tensor],
+    ) -> tuple[torch.Tensor, SeatKVCache]:
         batch_size, seq_len, hidden_dim = hidden_states.size()
         q = self.q_proj(hidden_states)
         k = self.k_proj(hidden_states)
@@ -197,42 +213,24 @@ class Qwen3Attention(torch.nn.Module):
         q = self.q_norm(q)
         k = self.k_norm(k)
 
-        # None until the full model passes cos and sin down to every layer
-        if position_embeddings is not None:
-            cos, sin = position_embeddings
-            q, k = apply_rotary_pos_emb(q, k, cos, sin)
+        cos, sin = position_embeddings
+        q, k = apply_rotary_pos_emb(q, k, cos, sin)
 
-        if kv_cache is None:
-            kv_cache = KVCache(k=k, v=v)
-        else:
-            kv_cache.update(new_k=k, new_v=v)
-            k = kv_cache.k
-            v = kv_cache.v
+        total_len = attn_mask.shape[-1]
+        kv_cache.write(layer=layer_idx, seats=seats, new_k=k, new_v=v)
+        k = kv_cache.k[layer_idx, seats, :, :total_len]  # bz, 8, total_len, 128
+        v = kv_cache.v[layer_idx, seats, :, :total_len]
 
-        k = k.repeat_interleave(2, dim=1)  # bz, 16, seq-len, 128
-        v = v.repeat_interleave(2, dim=1)  # bz, 16, seq-len, 128
+        k = k.repeat_interleave(2, dim=1)  # bz, 16, total_len, 128
+        v = v.repeat_interleave(2, dim=1)  # bz, 16, total_len, 128
 
         qk_attn_scores = torch.matmul(q, k.transpose(-2, -1)) / (self.head_dim**0.5)
 
-        # mask future values
-        mask = torch.ones(seq_len, seq_len, dtype=torch.bool, device=hidden_states.device)
-
-        mask = torch.triu(mask, diagonal=1)
-
-        if attn_mask is not None:
-            # mask = seq_len, seq_len -> bz, 1, seq_len, seq_len
-            # attn_mask = bz, seq_len -> bz, 1, 1, seq_len
-            mask = mask.repeat(batch_size, 1, 1, 1) | (attn_mask.unsqueeze(1).unsqueeze(2) == 0)
-            # A pad must see itself. If its whole row is -inf, softmax gives nan.
-            total_len = k.shape[2]  # cached + new
-            itself = torch.eye(total_len, dtype=torch.bool, device=hidden_states.device)[-seq_len:]
-            mask = mask & ~itself
-
-        # now, mask only the future tokens - the upper diagonal
-        qk_attn_scores = qk_attn_scores.masked_fill(mask, float("-inf"))
+        # True = hide. The model builds this mask from the length of each seat.
+        qk_attn_scores = qk_attn_scores.masked_fill(attn_mask, float("-inf"))
 
         attn_probs = torch.nn.functional.softmax(qk_attn_scores, dim=-1)
-        # attn_probs = bz, 16, seq_len, seq_len
+        # attn_probs = bz, 16, seq_len, total_len
 
         attn_output = torch.matmul(attn_probs, v)
         # attn_output = bz, 16, seq_len, 128

@@ -5,7 +5,13 @@ class SeatKVCache:
     """A KV cache that keeps separate caches for each seat in a batch."""
 
     def __init__(
-        self, num_layers: int, num_seats: int, max_len: int, num_heads: int, head_dim: int
+        self,
+        num_layers: int,
+        num_seats: int,
+        max_len: int,
+        num_heads: int,
+        head_dim: int,
+        device: torch.device | str = "cpu",
     ):
         self.num_layers = num_layers
         self.num_seats = num_seats
@@ -13,8 +19,9 @@ class SeatKVCache:
         self.num_heads = num_heads
         self.head_dim = head_dim
 
-        self.k = torch.zeros(num_layers, num_seats, num_heads, max_len, head_dim)
-        self.v = torch.zeros(num_layers, num_seats, num_heads, max_len, head_dim)
+        self.k = torch.zeros(num_layers, num_seats, num_heads, max_len, head_dim, device=device)
+        self.v = torch.zeros(num_layers, num_seats, num_heads, max_len, head_dim, device=device)
+        # Stays on the CPU, because Python reads it in every step
         self.lengths = torch.zeros(num_seats, dtype=torch.long)
 
     def write(self, layer: int, seats: list[int], new_k: torch.Tensor, new_v: torch.Tensor):

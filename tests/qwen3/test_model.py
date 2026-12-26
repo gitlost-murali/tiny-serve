@@ -18,7 +18,11 @@ def model():
 def test_forward_returns_logits_for_every_token(model):
     input_ids = torch.zeros((2, 5), dtype=torch.long, device="meta")
 
-    logits, _ = model(input_ids, kv_cache=[None] * len(model.layers))
+    cache = SeatKVCache(
+        num_layers=28, num_seats=2, max_len=5, num_heads=8, head_dim=128, device="meta"
+    )
+
+    logits, _ = model(input_ids, kv_cache=cache, seats=[0, 1])
 
     assert logits.shape == (2, 5, VOCAB_SIZE)
 
@@ -31,15 +35,17 @@ def test_attention_with_cache_matches_without():
     attention = Qwen3Attention(input_dim=1024, q_dim=2048, k_dim=1024, v_dim=1024, head_dim=128)
     hidden_states = torch.randn(1, 5, 1024)
     cos, sin = Qwen3RotaryEmbedding()(hidden_states, torch.arange(5).unsqueeze(0))
+    mask = torch.ones(1, 1, 5, 5, dtype=torch.bool).triu(diagonal=1)  # True = hide
+    # Seat 0 gets all 5 tokens at once, seat 1 gets 4 and then 1
+    cache = SeatKVCache(num_layers=1, num_seats=2, max_len=5, num_heads=8, head_dim=128)
 
     with torch.no_grad():
-        # All 5 tokens at once
-        expected, _ = attention(hidden_states, position_embeddings=(cos, sin))
+        expected, _ = attention(hidden_states, cache, 0, [0], mask, (cos, sin))
 
-        # First 4 tokens, then the 5th alone with the cache
-        _, kv_cache = attention(hidden_states[:, :4], position_embeddings=(cos[:, :4], sin[:, :4]))
+        attention(hidden_states[:, :4], cache, 0, [1], mask[:, :, :4, :4], (cos[:, :4], sin[:, :4]))
+        cache.advance(seats=[1], num_tokens=4)
         last, _ = attention(
-            hidden_states[:, 4:], position_embeddings=(cos[:, 4:], sin[:, 4:]), kv_cache=kv_cache
+            hidden_states[:, 4:], cache, 0, [1], mask[:, :, 4:], (cos[:, 4:], sin[:, 4:])
         )
 
     torch.testing.assert_close(last, expected[:, 4:], rtol=0, atol=1e-5)
@@ -75,11 +81,12 @@ def test_model_with_cache_matches_without():
     input_ids = torch.randint(0, 1000, (1, 5))
 
     with torch.no_grad():
-        expected, _ = model(input_ids, kv_cache=[None] * 2)
+        expected, _ = model(input_ids, kv_cache=tiny_cache(), seats=[0])
 
         # First 4 tokens, then the 5th alone with the cache
-        _, kv_cache = model(input_ids[:, :4], kv_cache=[None] * 2)
-        last, _ = model(input_ids[:, 4:], kv_cache=kv_cache)
+        cache = tiny_cache()
+        model(input_ids[:, :4], kv_cache=cache, seats=[0])
+        last, _ = model(input_ids[:, 4:], kv_cache=cache, seats=[0])
 
     torch.testing.assert_close(last, expected[:, 4:], rtol=0, atol=1e-5)
 
@@ -93,7 +100,7 @@ def test_generate_matches_loop_without_cache():
     expected = prompt
     with torch.no_grad():
         for _ in range(4):
-            logits, _ = model(expected, kv_cache=[None] * 2)
+            logits, _ = model(expected, kv_cache=tiny_cache(), seats=[0])
             next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
             expected = torch.cat([expected, next_token], dim=-1)
 
@@ -113,26 +120,6 @@ def test_generate_stops_at_end_token():
     stopped = model.generate(prompt, max_new_tokens=4, end_token_id=end_token_id)
 
     assert stopped.tolist() == fully_generated_text[:, :7].tolist()
-
-
-def test_padded_batch_matches_each_prompt_alone():
-    torch.manual_seed(0)
-    model = tiny_random_model()
-    short = torch.randint(1, 1000, (1, 3))
-    long = torch.randint(1, 1000, (1, 5))
-
-    # Two pads on the left make the short prompt as long as the other one
-    pads = torch.zeros((1, 2), dtype=torch.long)
-    batch = torch.cat([torch.cat([pads, short], dim=1), long])
-    attention_mask = torch.tensor([[0, 0, 1, 1, 1], [1, 1, 1, 1, 1]])  # 0 = pad
-
-    with torch.no_grad():
-        short_alone, _ = model(short, kv_cache=[None] * 2)
-        long_alone, _ = model(long, kv_cache=[None] * 2)
-        together, _ = model(batch, kv_cache=[None] * 2, attention_mask=attention_mask)
-
-    torch.testing.assert_close(together[1:], long_alone, rtol=0, atol=1e-5)
-    torch.testing.assert_close(together[:1, 2:], short_alone, rtol=0, atol=1e-5)
 
 
 def test_generate_padded_batch_matches_each_prompt_alone():
