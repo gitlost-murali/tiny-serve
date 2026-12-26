@@ -160,6 +160,5 @@ def test_generate_batch_stops_each_prompt_at_its_own_end_token():
     assert end_token_id not in full[1]
     stopped = model.generate(batch, max_new_tokens=4, end_token_id=end_token_id)
 
-    # The first prompt is done, so the rest of its row is filled with the end token
     assert stopped[0].tolist() == full[0, :7].tolist() + [end_token_id] * 2
     assert stopped[1].tolist() == full[1].tolist()
