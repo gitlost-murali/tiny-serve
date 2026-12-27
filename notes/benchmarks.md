@@ -45,3 +45,24 @@ TTFT grows much sooner than TPOT. The first step reads the whole prompt of every
 448 tokens here take 251 ms. The long prompt above (489 tokens, one prompt) takes 307 ms. So the GPU only cares about how many tokens are in the pass, not how they are split into prompts.
 
 Up to 4 prompts (56 tokens) the GPU has spare room, so TTFT stays near 35 ms. From 8 prompts on it is full, and double the tokens means about double the time.
+
+### Seat cache instead of torch.cat
+
+2026-12-27. The old cache grew with `torch.cat`. The new one gives each prompt a seat with a fixed row of slots, so a new prompt can take over a seat in the middle of a run.
+
+This only measures the cost of the new cache. All prompts are the same and finish together, so no seat ever becomes free. The gain should come with the scheduler, when requests have different lengths.
+
+The computer was slower than the day before, so both versions ran in turns in the same run (best of 3 rounds, 30 new tokens). Compare the columns here with each other, not with the table above.
+
+TPOT:
+
+| Prompts | `torch.cat` | Seats |
+|---|---|---|
+| 1 | 43 ms | 50 ms |
+| 2 | 31 ms | 51 ms |
+| 4 | 42 ms | 51 ms |
+| 8 | 40 ms | 56 ms |
+| 16 | 41 ms | 51 ms |
+| 32 | 45 ms | 55 ms |
+
+The seat cache is about 10 ms per step slower. I have not looked for the reason yet.
