@@ -21,6 +21,10 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         self.norm = Qwen3RMSNorm(dim=1024, eps=1e-6)
         self.rotary_embedding = Qwen3RotaryEmbedding()
 
+    @property
+    def device(self) -> torch.device:
+        return self.embed_tokens.weight.device
+
     def forward(
         self,
         input_ids: torch.Tensor,
