@@ -77,7 +77,7 @@ The static cache was about 10 ms per step slower, because every layer worked out
 
 ### Continuous batching
 
-2026-12-28. 32 requests with answers of 10 to 100 tokens, 8 at a time. The versions took turns, one step each.
+2026-12-28. 32 requests with answers of 10 to 100 tokens, 8 at a time. The versions took turns, one step each. Run `uv run python benchmarks/load.py` to compare the last two rows again.
 
 | Version | Total | Tokens/s |
 |---|---|---|

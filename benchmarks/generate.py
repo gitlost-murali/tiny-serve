@@ -1,4 +1,4 @@
-"""Time generate on the GPU. Run with: uv run python benchmarks/generate.py
+"""Time one prompt at a time on the GPU. Run with: uv run python benchmarks/generate.py
 
 TTFT: time to first token. The model reads the whole prompt (prefill).
 TPOT: time per output token after the first one (decode).
@@ -6,8 +6,7 @@ TPOT: time per output token after the first one (decode).
 
 import time
 
-import torch
-
+from tiny_serve.engine import InferenceEngine
 from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
 from tiny_serve.qwen3.tokenizer import Qwen3Tokenizer
 
@@ -17,35 +16,34 @@ model = Qwen3ForCausalLM_own.from_hf().to("cuda")
 tokenizer = Qwen3Tokenizer()
 
 
-def timed_generate(input_ids: torch.LongTensor, max_new_tokens: int) -> tuple[float, int]:
-    """Return the best time in seconds and the number of new tokens."""
+def timed_run(prompt: list[int], max_new_tokens: int) -> float:
+    """Return the best time in seconds."""
     times = []
     for _ in range(RUNS):
-        # The GPU works in the background, so wait for it before reading the clock
-        torch.cuda.synchronize()
+        engine = InferenceEngine(model, num_slots=1, max_len=len(prompt) + max_new_tokens)
+        engine.add_request(prompt, max_new_tokens=max_new_tokens)
+        # The engine reads every token back from the GPU, so the GPU is done when run returns
         start = time.perf_counter()
-        output_ids = model.generate(input_ids, max_new_tokens=max_new_tokens)
-        torch.cuda.synchronize()
+        engine.run()
         times.append(time.perf_counter() - start)
-    # Count the real tokens, in case generate stops early
-    return min(times), output_ids.shape[1] - input_ids.shape[1]
+    return min(times)
 
 
 short_prompt = "Hello, how are you?"
 long_prompt = "Hello, how are you? " * 80
 
 # The first run is slower because the GPU is still setting up, so don't time it
-model.generate(tokenizer.tokenize(short_prompt)["input_ids"].to("cuda"), max_new_tokens=5)
+timed_run(tokenizer.tokenize(short_prompt)["input_ids"][0].tolist(), max_new_tokens=5)
 
-for prompt, max_new_tokens in [(short_prompt, 200), (long_prompt, 20)]:
-    input_ids = tokenizer.tokenize(prompt)["input_ids"].to("cuda")
+for text, num_new_tokens in [(short_prompt, 200), (long_prompt, 20)]:
+    prompt = tokenizer.tokenize(text)["input_ids"][0].tolist()
 
-    ttft, _ = timed_generate(input_ids, max_new_tokens=1)
-    total, num_new_tokens = timed_generate(input_ids, max_new_tokens=max_new_tokens)
+    ttft = timed_run(prompt, max_new_tokens=1)
+    total = timed_run(prompt, max_new_tokens=num_new_tokens)
     tpot = (total - ttft) / (num_new_tokens - 1)
 
     print(
-        f"prompt {input_ids.shape[1]}, new {num_new_tokens}: "
+        f"prompt {len(prompt)}, new {num_new_tokens}: "
         f"TTFT {ttft * 1000:.0f} ms, TPOT {tpot * 1000:.0f} ms, "
         f"total {total:.2f} s, {num_new_tokens / total:.1f} tokens/s"
     )
