@@ -16,6 +16,17 @@ class Request:
     max_new_tokens: int
     sampling_params: SamplingParams
     generated_tokens: list[int] = field(default_factory=list)
+    num_prefilled: int = 0
+
+    @property
+    def is_prefilled(self) -> bool:
+        return self.num_prefilled == len(self.prompt)
+
+    def next_tokens(self, chunk_size: int) -> list[int]:
+        """The tokens the model should see next. Only looks, changes nothing."""
+        if self.is_prefilled:
+            return self.generated_tokens[-1:]
+        return self.prompt[self.num_prefilled : self.num_prefilled + chunk_size]
 
 
 class InferenceEngine:
@@ -28,7 +39,7 @@ class InferenceEngine:
         chunk_size: int = 64,
     ):
         self.max_len = max_len
-        self.chunk_size = chunk_size  # not used yet
+        self.chunk_size = chunk_size
         self.kv_cache = StaticKVCache(
             num_layers=len(model.layers),
             num_slots=num_slots,
@@ -66,27 +77,30 @@ class InferenceEngine:
 
     @torch.no_grad()
     def step(self) -> None:
-        """Fill the free slots, then give every running request one new token."""
+        """Fill the free slots, prefill one chunk, then decode one token per ready request."""
         for slot in range(self.kv_cache.num_slots):
             if slot not in self.running and self.waiting:
-                request = self.waiting.popleft()
-                self.running[slot] = request
+                self.running[slot] = self.waiting.popleft()
 
-                input_ids = torch.tensor([request.prompt]).to(self.model.device)
-                logits, _ = self.model(
-                    input_ids=input_ids,
-                    kv_cache=self.kv_cache,
-                    slots=[slot],
-                )
+        # One chunk per step, for the request that has been running the longest
+        prefilling = [slot for slot, request in self.running.items() if not request.is_prefilled]
+        if prefilling:
+            slot = prefilling[0]
+            request = self.running[slot]
+            chunk = request.next_tokens(self.chunk_size)
+            input_ids = torch.tensor([chunk], device=self.model.device)
+            logits, _ = self.model(input_ids=input_ids, kv_cache=self.kv_cache, slots=[slot])
+            request.num_prefilled += len(chunk)
+            if request.is_prefilled:
                 next_token = sample(logits[:, -1], request.sampling_params)
                 self._add_token(slot=slot, token=int(next_token))
 
-        # we prefilled, lets start decoding now
-        slots = list(self.running)
+        # Decode, but skip requests that are still in the middle of their prompt
+        slots = [slot for slot, request in self.running.items() if request.is_prefilled]
         if not slots:
             return
         # get all last tokens, one row per slot
-        last_tokens = [[self.running[slot].generated_tokens[-1]] for slot in slots]
+        last_tokens = [self.running[slot].next_tokens(self.chunk_size) for slot in slots]
         input_ids = torch.tensor(last_tokens, device=self.model.device)
         logits, _ = self.model(input_ids=input_ids, kv_cache=self.kv_cache, slots=slots)
         for row, slot in enumerate(slots):
