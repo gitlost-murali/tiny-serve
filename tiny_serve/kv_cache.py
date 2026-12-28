@@ -34,6 +34,11 @@ class SeatKVCache:
         self.k[layer][self.seat_index, :, self.token_positions] = new_k.transpose(1, 2)
         self.v[layer][self.seat_index, :, self.token_positions] = new_v.transpose(1, 2)
 
+    def read(self, layer: int, total_len: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return the first total_len keys and values of the seats that were just written."""
+        seat_index = self.seat_index.squeeze(1)
+        return self.k[layer][seat_index, :, :total_len], self.v[layer][seat_index, :, :total_len]
+
     def _set_write_positions(self, seats: list[int], num_tokens: int) -> None:
         lengths = self.lengths[seats]
         if lengths.max() + num_tokens > self.max_len:

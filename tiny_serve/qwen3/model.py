@@ -221,8 +221,7 @@ class Qwen3Attention(torch.nn.Module):
 
         total_len = attn_mask.shape[-1]
         kv_cache.write(layer=layer_idx, seats=seats, new_k=k, new_v=v)
-        k = kv_cache.k[layer_idx, seats, :, :total_len]  # bz, 8, total_len, 128
-        v = kv_cache.v[layer_idx, seats, :, :total_len]
+        k, v = kv_cache.read(layer=layer_idx, total_len=total_len)  # bz, 8, total_len, 128
 
         k = k.repeat_interleave(2, dim=1)  # bz, 16, total_len, 128
         v = v.repeat_interleave(2, dim=1)  # bz, 16, total_len, 128
