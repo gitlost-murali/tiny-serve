@@ -2,6 +2,7 @@ import torch
 
 from tests.tiny_model import tiny_random_model
 from tiny_serve.engine import InferenceEngine
+from tiny_serve.sampling import SamplingParams
 
 
 def test_prompt_joins_as_soon_as_a_slot_is_free():
@@ -40,3 +41,28 @@ def test_request_stops_at_end_token():
     engine = InferenceEngine(model, num_slots=1, max_len=16, end_token_id=all_tokens[1])
     request = engine.add_request(prompt, max_new_tokens=8)
     assert engine.run()[request] == all_tokens[:2]
+
+
+def test_each_request_uses_its_own_sampling_settings():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    prompt = torch.randint(0, 1000, (4,)).tolist()
+
+    # Same prompt in the same batch, only the sampling settings differ
+    engine = InferenceEngine(model, num_slots=4, max_len=16)
+    greedy = engine.add_request(prompt, max_new_tokens=8)
+    sampled = engine.add_request(
+        prompt, max_new_tokens=8, sampling_params=SamplingParams(temperature=1.0)
+    )
+    only_top_1 = engine.add_request(
+        prompt, max_new_tokens=8, sampling_params=SamplingParams(temperature=1.0, top_k=1)
+    )
+    tiny_top_p = engine.add_request(
+        prompt, max_new_tokens=8, sampling_params=SamplingParams(temperature=1.0, top_p=1e-9)
+    )
+    answers = engine.run()
+
+    assert answers[sampled] != answers[greedy]
+    # These two can only pick the most likely token, so they must match greedy
+    assert answers[only_top_1] == answers[greedy]
+    assert answers[tiny_top_p] == answers[greedy]
