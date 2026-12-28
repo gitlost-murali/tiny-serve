@@ -79,3 +79,44 @@ def test_each_request_uses_its_own_sampling_settings():
     # These two can only pick the most likely token, so they must match greedy
     assert answers[only_top_1] == answers[greedy]
     assert answers[tiny_top_p] == answers[greedy]
+
+
+def test_long_prompt_does_not_stop_the_running_request():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    short_prompt, long_prompt = (torch.randint(0, 1000, (n,)).tolist() for n in (3, 10))
+
+    engine = InferenceEngine(model, num_slots=2, max_len=16, chunk_size=4)
+    short = engine.add_request(short_prompt, max_new_tokens=8)
+    engine.step()  # prefill gives the 1st token, decode the 2nd
+    long = engine.add_request(long_prompt, max_new_tokens=3)
+
+    # The long prompt needs three steps: 4 + 4 + 2 tokens.
+    # The short request gets a token in each of them. The long one gets none before its last chunk.
+    num_tokens = []
+    for _ in range(3):
+        engine.step()
+        num_tokens.append([len(engine.running[slot].generated_tokens) for slot in (0, 1)])
+    assert num_tokens == [[3, 0], [4, 0], [5, 2]]
+
+    # Cutting the prompt into chunks does not change the answers
+    answers = engine.run()
+    assert answers[short] == generate_without_cache(model, short_prompt, 8)
+    assert answers[long] == generate_without_cache(model, long_prompt, 3)
+
+
+def test_only_one_chunk_per_step():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    prompt_a, prompt_b = (torch.randint(0, 1000, (8,)).tolist() for _ in range(2))
+
+    engine = InferenceEngine(model, num_slots=2, max_len=16, chunk_size=4)
+    engine.add_request(prompt_a, max_new_tokens=8)
+    engine.add_request(prompt_b, max_new_tokens=8)
+
+    # Both prompts need two chunks. A goes first, and B starts when A's prompt is done.
+    num_tokens = []
+    for _ in range(4):
+        engine.step()
+        num_tokens.append([len(engine.running[slot].generated_tokens) for slot in (0, 1)])
+    assert num_tokens == [[0, 0], [2, 0], [3, 0], [4, 2]]

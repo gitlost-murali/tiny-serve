@@ -25,8 +25,10 @@ class InferenceEngine:
         num_slots: int,
         max_len: int,
         end_token_id: int | None = None,
+        chunk_size: int = 64,
     ):
         self.max_len = max_len
+        self.chunk_size = chunk_size  # not used yet
         self.kv_cache = StaticKVCache(
             num_layers=len(model.layers),
             num_slots=num_slots,
