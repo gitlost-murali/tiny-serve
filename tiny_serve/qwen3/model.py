@@ -6,7 +6,7 @@ from safetensors.torch import load_file
 
 from tiny_serve.kv_cache import StaticKVCache
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding, apply_rotary_pos_emb
-from tiny_serve.sampling import sample
+from tiny_serve.sampling import SamplingParams, sample
 
 
 class Qwen3ForCausalLM_own(torch.nn.Module):
@@ -106,6 +106,7 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
             head_dim=128,
             device=input_ids.device,
         )
+        params = SamplingParams(temperature=temperature, top_k=top_k, top_p=top_p)
         finished = torch.zeros(batch_size, 1, dtype=torch.bool, device=input_ids.device)
 
         # Read the prompts
@@ -122,7 +123,7 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
             last_logits = torch.cat(rows)
 
         for step in range(max_new_tokens):
-            next_token = sample(last_logits, temperature=temperature, top_k=top_k, top_p=top_p)
+            next_token = sample(last_logits, params)
 
             if end_token_id is not None:
                 finished = finished | (next_token == end_token_id)
