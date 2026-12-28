@@ -1,8 +1,22 @@
 import torch
 
-from tests.tiny_model import tiny_random_model
+from tests.tiny_model import tiny_cache, tiny_random_model
 from tiny_serve.engine import InferenceEngine
+from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
 from tiny_serve.sampling import SamplingParams
+
+
+@torch.no_grad()
+def generate_without_cache(
+    model: Qwen3ForCausalLM_own, prompt: list[int], num_tokens: int
+) -> list[int]:
+    """The slow way: send the full text again for every new token."""
+    tokens = list(prompt)
+    for _ in range(num_tokens):
+        cache = tiny_cache(max_len=len(tokens), device=model.device)
+        logits, _ = model(torch.tensor([tokens], device=model.device), cache, slots=[0])
+        tokens.append(int(logits[0, -1].argmax()))
+    return tokens[len(prompt) :]
 
 
 def test_prompt_joins_as_soon_as_a_slot_is_free():
@@ -17,10 +31,9 @@ def test_prompt_joins_as_soon_as_a_slot_is_free():
     c = engine.add_request(prompt_c, max_new_tokens=3)
     answers = engine.run()
 
-    # Each prompt gets the same tokens as when it runs alone
+    # Each prompt gets the same tokens as when it runs alone and without a cache
     for request, prompt, num_tokens in ((a, prompt_a, 2), (b, prompt_b, 8), (c, prompt_c, 3)):
-        alone = model.generate(torch.tensor([prompt]).to(model.device), max_new_tokens=num_tokens)
-        assert answers[request] == alone[0, len(prompt) :].tolist()
+        assert answers[request] == generate_without_cache(model, prompt, num_tokens)
 
     # Answers are in the order they finished. C beats B only if it did not wait for B.
     assert list(answers) == [a, c, b]

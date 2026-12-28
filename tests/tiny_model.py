@@ -24,6 +24,15 @@ def tiny_random_model() -> Qwen3ForCausalLM_own:
     return model
 
 
-def tiny_cache(num_slots: int = 1) -> StaticKVCache:
+def tiny_cache(
+    num_slots: int = 1, max_len: int = 8, device: torch.device | str = "cpu"
+) -> StaticKVCache:
     """An empty cache that fits tiny_random_model."""
-    return StaticKVCache(num_layers=2, num_slots=num_slots, max_len=8, num_heads=8, head_dim=128)
+    return StaticKVCache(
+        num_layers=2,
+        num_slots=num_slots,
+        max_len=max_len,
+        num_heads=8,
+        head_dim=128,
+        device=device,
+    )
