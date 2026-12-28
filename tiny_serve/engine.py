@@ -17,7 +17,13 @@ class Request:
 
 
 class InferenceEngine:
-    def __init__(self, model: Qwen3ForCausalLM_own, num_seats: int, max_len: int):
+    def __init__(
+        self,
+        model: Qwen3ForCausalLM_own,
+        num_seats: int,
+        max_len: int,
+        end_token_id: int | None = None,
+    ):
         self.max_len = max_len
         self.kv_cache = SeatKVCache(
             num_layers=len(model.layers),
@@ -33,6 +39,7 @@ class InferenceEngine:
         self.running: dict[int, Request] = {}
         self.answers: dict[uuid.UUID, list[int]] = {}
         self.model = model
+        self.end_token_id = end_token_id
 
     def add_request(self, prompt: list[int], max_new_tokens: int) -> uuid.UUID:
         request_id = uuid.uuid4()
@@ -83,7 +90,8 @@ class InferenceEngine:
     def _add_token(self, seat: int, token: int) -> None:
         request = self.running[seat]
         request.generated_tokens.append(token)
-        if len(request.generated_tokens) == request.max_new_tokens:
+        reached_max = len(request.generated_tokens) == request.max_new_tokens
+        if reached_max or token == self.end_token_id:
             self.answers[request.id] = request.generated_tokens
             del self.running[seat]
             self.kv_cache.lengths[seat] = 0
