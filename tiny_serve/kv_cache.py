@@ -26,19 +26,23 @@ class SeatKVCache:
 
     def write(self, layer: int, seats: list[int], new_k: torch.Tensor, new_v: torch.Tensor):
         """Write new keys and values for the given seats at the current lengths."""
-        num_tokens = new_k.shape[2]
+        # Every layer writes to the same positions, so layer 0 works them out for the whole step
+        if layer == 0:
+            self._set_write_positions(seats, num_tokens=new_k.shape[2])
+
+        # Indexing like this gives: seats, num_tokens, heads, head_dim
+        self.k[layer][self.seat_index, :, self.token_positions] = new_k.transpose(1, 2)
+        self.v[layer][self.seat_index, :, self.token_positions] = new_v.transpose(1, 2)
+
+    def _set_write_positions(self, seats: list[int], num_tokens: int) -> None:
         lengths = self.lengths[seats]
         if lengths.max() + num_tokens > self.max_len:
             raise ValueError(f"Seats {seats} with lengths {lengths.tolist()} exceed {self.max_len}")
 
-        # One write for all seats. A loop over the seats is slow on the GPU.
-        rows = torch.tensor(seats).unsqueeze(1)  # seats, 1
-        slots = lengths.unsqueeze(1) + torch.arange(num_tokens)  # seats, num_tokens
-        rows, slots = rows.to(new_k.device), slots.to(new_k.device)
-
-        # Indexing with rows and slots puts them first: seats, num_tokens, heads, head_dim
-        self.k[layer][rows, :, slots] = new_k.transpose(1, 2)
-        self.v[layer][rows, :, slots] = new_v.transpose(1, 2)
+        seat_index = torch.tensor(seats).unsqueeze(1)  # seats, 1
+        token_positions = lengths.unsqueeze(1) + torch.arange(num_tokens)  # seats, num_tokens
+        self.seat_index = seat_index.to(self.k.device)
+        self.token_positions = token_positions.to(self.k.device)
 
     def advance(self, seats: list[int], num_tokens: int):
         """Advance the lengths of the given seats by the number of tokens."""

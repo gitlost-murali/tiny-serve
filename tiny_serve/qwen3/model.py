@@ -38,8 +38,8 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         position_ids = kv_cache.lengths[seats].unsqueeze(1) + torch.arange(seq_len)
 
         total_len = int(kv_cache.lengths[seats].max()) + seq_len
-        slots = torch.arange(total_len)
-        attention_mask = slots > position_ids.unsqueeze(2)  # rows, seq_len, total_len
+        cached_positions = torch.arange(total_len)
+        attention_mask = cached_positions > position_ids.unsqueeze(2)  # rows, seq_len, total_len
         attention_mask = attention_mask.unsqueeze(1)  # rows, 1, seq_len, total_len (1 = all heads)
 
         position_ids = position_ids.to(input_ids.device)
