@@ -6,7 +6,6 @@ from safetensors.torch import load_file
 
 from tiny_serve.kv_cache import StaticKVCache
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding, apply_rotary_pos_emb
-from tiny_serve.sampling import SamplingParams, sample
 
 
 class Qwen3ForCausalLM_own(torch.nn.Module):
@@ -83,61 +82,6 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
         # inv_freq is not in the checkpoint, so it is still on meta. Build it again for real.
         model.rotary_embedding = Qwen3RotaryEmbedding()
         return model
-
-    @torch.no_grad()
-    def generate(
-        self,
-        input_ids: torch.Tensor,
-        attention_mask: torch.Tensor | None = None,
-        max_new_tokens: int = 20,
-        end_token_id: int | None = None,
-        temperature: float = 0,
-        top_k: int | None = None,
-        top_p: float | None = None,
-    ) -> torch.Tensor:
-        """Generate tokens autoregressively."""
-        batch_size, prompt_len = input_ids.shape
-        slots = list(range(batch_size))
-        kv_cache = StaticKVCache(
-            num_layers=len(self.layers),
-            num_slots=batch_size,
-            max_len=prompt_len + max_new_tokens,
-            num_heads=8,
-            head_dim=128,
-            device=input_ids.device,
-        )
-        params = SamplingParams(temperature=temperature, top_k=top_k, top_p=top_p)
-        finished = torch.zeros(batch_size, 1, dtype=torch.bool, device=input_ids.device)
-
-        # Read the prompts
-        if attention_mask is None:
-            logits, _ = self(input_ids, kv_cache, slots)
-            last_logits = logits[:, -1, :]
-        else:
-            # The lengths differ, so each prompt goes to its slot alone and without its pads
-            rows = []
-            for slot in slots:
-                prompt = input_ids[slot][attention_mask[slot] == 1].unsqueeze(0)
-                logits, _ = self(prompt, kv_cache, [slot])
-                rows.append(logits[:, -1, :])
-            last_logits = torch.cat(rows)
-
-        for step in range(max_new_tokens):
-            next_token = sample(last_logits, params)
-
-            if end_token_id is not None:
-                finished = finished | (next_token == end_token_id)
-                next_token = next_token.masked_fill(finished, end_token_id)
-
-            input_ids = torch.cat([input_ids, next_token], dim=1)
-
-            if end_token_id is not None and finished.all():
-                break
-            if step == max_new_tokens - 1:
-                break
-            logits, _ = self(next_token, kv_cache, slots)
-            last_logits = logits[:, -1, :]
-        return input_ids
 
 
 class Qwen3DecoderLayer(torch.nn.Module):
