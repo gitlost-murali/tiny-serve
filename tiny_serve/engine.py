@@ -6,6 +6,7 @@ import torch
 
 from tiny_serve.kv_cache import StaticKVCache
 from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
+from tiny_serve.sampling import GREEDY, SamplingParams, sample
 
 
 @dataclass
@@ -13,6 +14,7 @@ class Request:
     id: uuid.UUID
     prompt: list[int]
     max_new_tokens: int
+    sampling_params: SamplingParams
     generated_tokens: list[int] = field(default_factory=list)
 
 
@@ -41,7 +43,12 @@ class InferenceEngine:
         self.model = model
         self.end_token_id = end_token_id
 
-    def add_request(self, prompt: list[int], max_new_tokens: int) -> uuid.UUID:
+    def add_request(
+        self,
+        prompt: list[int],
+        max_new_tokens: int,
+        sampling_params: SamplingParams = GREEDY,
+    ) -> uuid.UUID:
         request_id = uuid.uuid4()
         if len(prompt) + max_new_tokens > self.max_len:
             raise ValueError(f"Prompt and expected max new tokens will exceed the {self.max_len}")
@@ -50,6 +57,7 @@ class InferenceEngine:
                 id=request_id,
                 prompt=prompt,
                 max_new_tokens=max_new_tokens,
+                sampling_params=sampling_params,
             )
         )
         return request_id
@@ -68,7 +76,8 @@ class InferenceEngine:
                     kv_cache=self.kv_cache,
                     slots=[slot],
                 )
-                self._add_token(slot=slot, token=int(logits[0, -1].argmax()))
+                next_token = sample(logits[:, -1], request.sampling_params)
+                self._add_token(slot=slot, token=int(next_token))
 
         # we prefilled, lets start decoding now
         slots = list(self.running)
@@ -79,7 +88,8 @@ class InferenceEngine:
         input_ids = torch.tensor(last_tokens, device=self.model.device)
         logits, _ = self.model(input_ids=input_ids, kv_cache=self.kv_cache, slots=slots)
         for row, slot in enumerate(slots):
-            self._add_token(slot=slot, token=int(logits[row, -1].argmax()))
+            next_token = sample(logits[row : row + 1, -1], self.running[slot].sampling_params)
+            self._add_token(slot=slot, token=int(next_token))
 
     def run(self) -> dict[uuid.UUID, list[int]]:
         """Run until every request is finished."""
