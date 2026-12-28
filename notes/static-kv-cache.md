@@ -24,8 +24,8 @@ For one swap this is fine. The trouble starts when the server keeps running. As 
 
 ### The fix: reserve the space up front
 
-Instead of growing the cache, we allocate it once at full size. Each prompt gets a fixed row of slots, which we call a seat. When a new token comes in, we write its k and v into the next free slot of that seat. Adding a token copies only that token, because the space is already there.
+Instead of growing the cache, we allocate it once at full size. Each prompt gets one row with a fixed number of token positions, which we call a slot. When a new token comes in, we write its k and v into the next free position of that slot. Adding a token copies only that token, because the space is already there.
 
-The seats are all the same size, but they no longer need to be equally full. That means we have to remember how many slots of each seat are in use, so we store one number per seat: its length. The length also tells us where to write next. If a seat has length 4, slots 0 to 3 are taken and the next token goes into slot 4.
+The slots are all the same size, but they no longer need to be equally full. That means we have to remember how many positions of each slot are in use, so we store one number per slot: its length. The length also tells us where to write next. If a slot has length 4, positions 0 to 3 are taken and the next token goes into position 4.
 
-When A finishes, we set the length of its seat to 0, and the seat is free. We don't even have to erase A's numbers because C simply writes over them. If C is shorter than A, some of A's old numbers are still there after C's last token, but the mask hides every slot past C's length. B doesn't notice any of this. C starts at slot 0 without pads, and that stays true however long the server has been running.
+When A finishes, we set the length of its slot to 0, and the slot is free. We don't even have to erase A's numbers because C simply writes over them. If C is shorter than A, some of A's old numbers are still there after C's last token, but the mask hides every position past C's length. B doesn't notice any of this. C starts at position 0 without pads, and that stays true however long the server has been running.

@@ -1,6 +1,6 @@
 import torch
 
-from tiny_serve.kv_cache import SeatKVCache
+from tiny_serve.kv_cache import StaticKVCache
 from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding
 
@@ -24,6 +24,6 @@ def tiny_random_model() -> Qwen3ForCausalLM_own:
     return model
 
 
-def tiny_cache(num_seats: int = 1) -> SeatKVCache:
+def tiny_cache(num_slots: int = 1) -> StaticKVCache:
     """An empty cache that fits tiny_random_model."""
-    return SeatKVCache(num_layers=2, num_seats=num_seats, max_len=8, num_heads=8, head_dim=128)
+    return StaticKVCache(num_layers=2, num_slots=num_slots, max_len=8, num_heads=8, head_dim=128)

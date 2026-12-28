@@ -14,7 +14,7 @@ from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
 from tiny_serve.qwen3.tokenizer import Qwen3Tokenizer
 
 NUM_REQUESTS = 32
-NUM_SEATS = 8
+NUM_SLOTS = 8
 ROUNDS = 2
 
 # Every request has the same prompt, but wants an answer of 10 to 100 tokens
@@ -29,8 +29,8 @@ def plain_batching() -> list[float]:
     """Return when each request finished, in seconds from the start."""
     finished = []
     start = time.perf_counter()
-    for i in range(0, NUM_REQUESTS, NUM_SEATS):
-        lengths = answer_lengths[i : i + NUM_SEATS]
+    for i in range(0, NUM_REQUESTS, NUM_SLOTS):
+        lengths = answer_lengths[i : i + NUM_SLOTS]
         batch = torch.tensor([prompt] * len(lengths), device=model.device)
         # Everyone waits for the longest answer. tolist waits for the GPU.
         model.generate(batch, max_new_tokens=max(lengths)).tolist()
@@ -42,7 +42,7 @@ def engine() -> list[float]:
     """Return when each request finished, in seconds from the start."""
     finished: list[float] = []
     start = time.perf_counter()
-    engine = InferenceEngine(model, num_seats=NUM_SEATS, max_len=len(prompt) + max(answer_lengths))
+    engine = InferenceEngine(model, num_slots=NUM_SLOTS, max_len=len(prompt) + max(answer_lengths))
     for length in answer_lengths:
         engine.add_request(prompt, max_new_tokens=length)
     while engine.waiting or engine.running:
@@ -55,7 +55,7 @@ def engine() -> list[float]:
 
 model.generate(torch.tensor([prompt], device=model.device), max_new_tokens=5)
 
-print(f"{NUM_REQUESTS} requests, {NUM_SEATS} at a time, {sum(answer_lengths)} tokens in total")
+print(f"{NUM_REQUESTS} requests, {NUM_SLOTS} at a time, {sum(answer_lengths)} tokens in total")
 for _ in range(ROUNDS):
     for name, run in (("plain batching", plain_batching), ("engine", engine)):
         finished = run()
