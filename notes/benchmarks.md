@@ -46,17 +46,17 @@ TTFT grows much sooner than TPOT. The first step reads the whole prompt of every
 
 Up to 4 prompts (56 tokens) the GPU has spare room, so TTFT stays near 35 ms. From 8 prompts on it is full, and double the tokens means about double the time.
 
-### Seat cache instead of torch.cat
+### Static cache instead of torch.cat
 
-2026-12-27. The old cache grew with `torch.cat`. The new one gives each prompt a seat with a fixed row of slots, so a new prompt can take over a seat in the middle of a run.
+2026-12-27. The old cache grew with `torch.cat`. The new one gives each prompt a slot with a fixed number of token positions, so a new prompt can take over a slot in the middle of a run.
 
-This only measures the cost of the new cache. All prompts are the same and finish together, so no seat ever becomes free. The gain should come with the scheduler, when requests have different lengths.
+This only measures the cost of the new cache. All prompts are the same and finish together, so no slot ever becomes free. The gain should come with the scheduler, when requests have different lengths.
 
 The computer was slower than the day before, so both versions ran in turns in the same run (best of 3 rounds, 30 new tokens). Compare the columns here with each other, not with the table above.
 
 TPOT:
 
-| Prompts | `torch.cat` | Seats |
+| Prompts | `torch.cat` | Static cache |
 |---|---|---|
 | 1 | 43 ms | 50 ms |
 | 2 | 31 ms | 51 ms |
@@ -65,4 +65,24 @@ TPOT:
 | 16 | 41 ms | 51 ms |
 | 32 | 45 ms | 55 ms |
 
-The seat cache is about 10 ms per step slower. I have not looked for the reason yet.
+The static cache was about 10 ms per step slower, because every layer worked out the token positions again and sent them to the GPU.
+
+2026-12-28. Now this happens once per step, and the difference is 2 to 5 ms. Both versions took turns on every step (median of 75 steps):
+
+| Prompts | `torch.cat` | Static cache |
+|---|---|---|
+| 1 | 38 ms | 41 ms |
+| 8 | 45 ms | 47 ms |
+| 32 | 52 ms | 57 ms |
+
+### Continuous batching
+
+2026-12-28. 32 requests with answers of 10 to 100 tokens, 8 at a time. The versions took turns, one step each.
+
+| Version | Total | Tokens/s |
+|---|---|---|
+| Plain batching, `torch.cat` | 14.4 s | 123 |
+| Plain batching, static cache | 14.6 s | 121 |
+| Engine, static cache | 12.7 s | 139 |
+
+What we expected and what costs us time: [continuous-batching.md](continuous-batching.md).
