@@ -26,13 +26,13 @@ So the new cache alone makes nothing faster. It only makes it possible for a new
 
 ## What costs us time
 
-**Prompts are read one at a time.** Plain batching reads 8 prompts in one call, so it needs 4 calls for all 32. The engine reads each prompt alone when a slot becomes free, so it needs 32. Everyone who is already running waits during those calls. Without the extra reads, the engine would need 28% fewer calls than plain batching instead of 20%. Our prompt is very short, so long prompts would make this worse. Chunked prefill is meant to fix that.
+**Prefill runs one prompt at a time.** Prefill is the call where the model processes a whole prompt. Plain batching does it for 8 prompts in one call, so it needs 4 calls for all 32. The engine does it for each prompt alone when a slot becomes free, so it needs 32. Everyone who is already running waits during those calls. Without the extra prefill calls, the engine would need 28% fewer calls than plain batching instead of 20%. Our prompt is very short, so long prompts would make this worse. Chunked prefill is meant to fix that.
 
 **Slots are empty at the end.** Once nobody is waiting, a free slot stays free. In this test, 62 of the engine's 253 steps ran with at least one empty slot. A server with a steady queue would not have this problem.
 
 **The cache has to find the right place for every token.** With `torch.cat`, a new token always goes at the end. Now every slot can have a different length, so we have to work out a position for each slot and send it to the GPU. Our first version did this again in each of the 28 layers, although the answer is the same for all of them. That made a step about 10 ms slower than with `torch.cat`. Now we do it once per step, and the difference is 2 to 5 ms.
 
-**Reading the cache still copies it.** Picking slots by their numbers makes a copy of their k and v in every layer. When all slots are running we could skip the copy, which would save about 2 ms per step. `torch.cat` copies the whole cache in every step too, so this is no worse than before.
+**Reading the cache still copies it.** In every layer, attention gets the k and v of all earlier tokens out of the cache. Picking slots by their numbers makes a copy of them. When all slots are running we could skip the copy, which would save about 2 ms per step. `torch.cat` copies the whole cache in every step too, so this is no worse than before.
 
 **Each engine call is a bit slower.** The engine makes 20% fewer calls but is only 13% faster, because a call takes about 45 ms on average instead of 41 ms. I have not measured why. My guess is that we fetch the new token of every request from the GPU separately, and each fetch makes Python wait.
 
