@@ -143,3 +143,29 @@ def test_paged_cache_gives_the_same_answers_as_static_cache():
 
     assert answers[0] == answers[1]
     assert len(paged.free_blocks) == 7
+
+
+def test_request_waits_until_there_are_enough_blocks_for_its_prompt():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    prompt_a, prompt_b, prompt_c = (torch.randint(0, 1000, (n,)).tolist() for n in (10, 8, 3))
+
+    # The prompts need 3, 2 and 1 blocks. There is a slot for everyone, but only 4 blocks.
+    cache = PagedKVCache(
+        num_layers=2, num_slots=3, num_blocks=4, block_size=4, num_heads=8, head_dim=128
+    )
+    engine = InferenceEngine(model, cache, chunk_size=4)
+    a = engine.add_request(prompt_a, max_new_tokens=2)
+    b = engine.add_request(prompt_b, max_new_tokens=2)
+    c = engine.add_request(prompt_c, max_new_tokens=2)
+
+    # A has written only its first chunk, but the blocks for its whole prompt are taken.
+    # C would fit into the last block, but B was here first.
+    engine.step()
+    assert [request.id for request in engine.running.values()] == [a]
+    assert [request.id for request in engine.waiting] == [b, c]
+
+    answers = engine.run()
+    for request, prompt in ((a, prompt_a), (b, prompt_b), (c, prompt_c)):
+        assert answers[request] == generate_without_cache(model, prompt, 2)
+    assert len(cache.free_blocks) == 4
