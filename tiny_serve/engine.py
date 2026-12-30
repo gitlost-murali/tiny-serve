@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 import torch
 
-from tiny_serve.kv_cache import StaticKVCache
+from tiny_serve.kv_cache import KVCache
 from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
 from tiny_serve.sampling import GREEDY, SamplingParams, sample
 
@@ -33,23 +33,12 @@ class InferenceEngine:
     def __init__(
         self,
         model: Qwen3ForCausalLM_own,
-        num_slots: int,
-        max_len: int,
+        kv_cache: KVCache,
         end_token_id: int | None = None,
         chunk_size: int = 64,
     ):
-        self.max_len = max_len
+        self.kv_cache = kv_cache
         self.chunk_size = chunk_size
-        self.kv_cache = StaticKVCache(
-            num_layers=len(model.layers),
-            num_slots=num_slots,
-            max_len=max_len,
-            num_heads=8,
-            head_dim=128,
-            device=model.device,
-        )
-        # bit of smell to hardcode this here. tinymodel in tests should have a config.
-        # actuallly, model should have a config
         self.waiting: deque[Request] = deque()
         self.running: dict[int, Request] = {}
         self.answers: dict[uuid.UUID, list[int]] = {}
@@ -63,8 +52,10 @@ class InferenceEngine:
         sampling_params: SamplingParams = GREEDY,
     ) -> uuid.UUID:
         request_id = uuid.uuid4()
-        if len(prompt) + max_new_tokens > self.max_len:
-            raise ValueError(f"Prompt and expected max new tokens will exceed the {self.max_len}")
+        if len(prompt) + max_new_tokens > self.kv_cache.max_len:
+            raise ValueError(
+                f"Prompt and expected max new tokens will exceed the {self.kv_cache.max_len}"
+            )
         self.waiting.append(
             Request(
                 id=request_id,

@@ -3,8 +3,8 @@
 from collections.abc import Iterator
 
 import torch
+from caches import static_cache
 
-from tiny_serve.kv_cache import StaticKVCache
 from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
 
 
@@ -13,14 +13,7 @@ def plain_batching(
     model: Qwen3ForCausalLM_own, prompt: list[int], batch_size: int, max_new_tokens: int
 ) -> Iterator[list[int]]:
     """Run copies of one prompt together. Yield one new token for each copy after every call."""
-    cache = StaticKVCache(
-        num_layers=len(model.layers),
-        num_slots=batch_size,
-        max_len=len(prompt) + max_new_tokens,
-        num_heads=8,
-        head_dim=128,
-        device=model.device,
-    )
+    cache = static_cache(model, num_slots=batch_size, max_len=len(prompt) + max_new_tokens)
     slots = list(range(batch_size))
     input_ids = torch.tensor([prompt] * batch_size, device=model.device)
     for _ in range(max_new_tokens):

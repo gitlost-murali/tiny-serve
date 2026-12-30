@@ -4,7 +4,7 @@ import torch
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 
-from tiny_serve.kv_cache import StaticKVCache
+from tiny_serve.kv_cache import KVCache
 from tiny_serve.qwen3.rope import Qwen3RotaryEmbedding, apply_rotary_pos_emb
 
 
@@ -27,9 +27,9 @@ class Qwen3ForCausalLM_own(torch.nn.Module):
     def forward(
         self,
         input_ids: torch.Tensor,
-        kv_cache: StaticKVCache,
+        kv_cache: KVCache,
         slots: list[int],
-    ) -> tuple[torch.Tensor, StaticKVCache]:
+    ) -> tuple[torch.Tensor, KVCache]:
         """Return the logits for each token in the input_ids, and the updated kv_cache."""
         hidden_states = self.embed_tokens(input_ids)
 
@@ -97,12 +97,12 @@ class Qwen3DecoderLayer(torch.nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
-        kv_cache: StaticKVCache,
+        kv_cache: KVCache,
         layer_idx: int,
         slots: list[int],
         attention_mask: torch.Tensor,
         position_embeddings: tuple[torch.Tensor, torch.Tensor],
-    ) -> tuple[torch.Tensor, StaticKVCache]:
+    ) -> tuple[torch.Tensor, KVCache]:
         residual = hidden_states
         hidden_states = self.input_layernorm(hidden_states)
 
@@ -141,12 +141,12 @@ class Qwen3Attention(torch.nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
-        kv_cache: StaticKVCache,
+        kv_cache: KVCache,
         layer_idx: int,
         slots: list[int],
         attn_mask: torch.Tensor,
         position_embeddings: tuple[torch.Tensor, torch.Tensor],
-    ) -> tuple[torch.Tensor, StaticKVCache]:
+    ) -> tuple[torch.Tensor, KVCache]:
         batch_size, seq_len, hidden_dim = hidden_states.size()
         q = self.q_proj(hidden_states)
         k = self.k_proj(hidden_states)

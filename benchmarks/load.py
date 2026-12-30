@@ -8,6 +8,7 @@ import random
 import time
 from collections.abc import Iterator
 
+from caches import static_cache
 from plain import plain_batching
 
 from tiny_serve.engine import InferenceEngine
@@ -36,7 +37,8 @@ def run_plain() -> Iterator[int]:
 
 def run_engine() -> Iterator[int]:
     """Yield how many requests are done after every step."""
-    engine = InferenceEngine(model, num_slots=NUM_SLOTS, max_len=len(prompt) + max(answer_lengths))
+    max_len = len(prompt) + max(answer_lengths)
+    engine = InferenceEngine(model, static_cache(model, num_slots=NUM_SLOTS, max_len=max_len))
     for length in answer_lengths:
         engine.add_request(prompt, max_new_tokens=length)
     while engine.waiting or engine.running:

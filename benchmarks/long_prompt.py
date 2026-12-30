@@ -7,6 +7,8 @@ Run with: uv run python benchmarks/long_prompt.py
 import time
 from statistics import median
 
+from caches import static_cache
+
 from tiny_serve.engine import InferenceEngine
 from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
 from tiny_serve.qwen3.tokenizer import Qwen3Tokenizer
@@ -27,9 +29,8 @@ def measure(chunk_size: int) -> tuple[list[float], int, int]:
 
     Also return how many steps it took until the long and the short prompt had their first token.
     """
-    engine = InferenceEngine(
-        model, num_slots=5, max_len=len(long_prompt) + 60, chunk_size=chunk_size
-    )
+    cache = static_cache(model, num_slots=5, max_len=len(long_prompt) + 60)
+    engine = InferenceEngine(model, cache, chunk_size=chunk_size)
     for _ in range(NUM_RUNNING):
         engine.add_request(short_prompt, max_new_tokens=60)
     for _ in range(NUM_RUNNING):  # one chunk per step, so one prompt per step

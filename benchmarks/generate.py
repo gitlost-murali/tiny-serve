@@ -6,6 +6,8 @@ TPOT: time per output token after the first one (decode).
 
 import time
 
+from caches import static_cache
+
 from tiny_serve.engine import InferenceEngine
 from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
 from tiny_serve.qwen3.tokenizer import Qwen3Tokenizer
@@ -20,7 +22,8 @@ def timed_run(prompt: list[int], max_new_tokens: int) -> float:
     """Return the best time in seconds."""
     times = []
     for _ in range(RUNS):
-        engine = InferenceEngine(model, num_slots=1, max_len=len(prompt) + max_new_tokens)
+        cache = static_cache(model, num_slots=1, max_len=len(prompt) + max_new_tokens)
+        engine = InferenceEngine(model, cache)
         engine.add_request(prompt, max_new_tokens=max_new_tokens)
         # The engine reads every token back from the GPU, so the GPU is done when run returns
         start = time.perf_counter()

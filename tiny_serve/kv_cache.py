@@ -79,6 +79,7 @@ class PagedKVCache:
         self.num_slots = num_slots
         self.num_blocks = num_blocks
         self.block_size = block_size
+        self.max_len = num_blocks * block_size  # if one slot gets all the blocks
         self.num_heads = num_heads
         self.head_dim = head_dim
 
@@ -138,3 +139,6 @@ class PagedKVCache:
         self.free_blocks.extend(self.slot_blocks[slot])
         self.slot_blocks[slot] = []
         self.lengths[slot] = 0
+
+
+KVCache = StaticKVCache | PagedKVCache
