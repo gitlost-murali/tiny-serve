@@ -40,6 +40,8 @@ A is the long prompt. B is a short prompt (14 tokens) that joins right behind A.
 
 If five prompts are waiting to be processed and each gets a chunk in every step, the running requests wait for five chunks. That is the same freeze again. So a step does one chunk in total.
 
+One request per step is a simplification, the real limit is tokens per step. Four prompts of 14 tokens would fit into one chunk of 64 together.
+
 The prompt that came first goes first. Taking turns (A, B, A, B) would help B if B is short. If B is as long as A, A waits almost twice as long and B gains nothing.
 
 ## Two things that are easy to get wrong
