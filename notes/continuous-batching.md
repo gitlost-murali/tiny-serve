@@ -26,7 +26,7 @@ So the new cache alone makes nothing faster. It only makes it possible for a new
 
 ## What costs us time
 
-**Prefill runs one prompt at a time.** Prefill is the call where the model processes a whole prompt. Plain batching does it for 8 prompts in one call, so it needs 4 calls for all 32. The engine does it for each prompt alone when a slot becomes free, so it needs 32. Everyone who is already running waits during those calls. Without the extra prefill calls, the engine would need 28% fewer calls than plain batching instead of 20%. Our prompt is very short, so long prompts would make this worse. Chunked prefill is meant to fix that.
+**Prefill runs one prompt at a time.** Prefill is the call where the model processes a whole prompt. Plain batching does it for 8 prompts in one call, so it needs 4 calls for all 32. The engine does it for each prompt alone when a slot becomes free, so it needs 32. Everyone who is already running waits during those calls. Without the extra prefill calls, the engine would need 28% fewer calls than plain batching instead of 20%. Our prompt is very short, so long prompts would make this worse. Chunked prefill makes that wait shorter: [chunked-prefill.md](chunked-prefill.md).
 
 **Slots are empty at the end.** Once nobody is waiting, a free slot stays free. In this test, 62 of the engine's 253 steps ran with at least one empty slot. A server with a steady queue would not have this problem.
 

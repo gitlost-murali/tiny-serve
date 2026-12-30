@@ -86,3 +86,15 @@ The static cache was about 10 ms per step slower, because every layer worked out
 | Engine, static cache | 12.7 s | 139 |
 
 What we expected and what costs us time: [continuous-batching.md](continuous-batching.md).
+
+### Chunked prefill
+
+2026-12-28. Three requests are running when a 489-token prompt joins. Run `uv run python benchmarks/long_prompt.py`.
+
+| Chunk size | Longest wait of the running requests | First token of the long prompt |
+|---|---|---|
+| no chunks | 363 ms | 363 ms |
+| 128 | 143 ms | 525 ms |
+| 64 | 106 ms | 804 ms |
+
+All chunk sizes and who this helps: [chunked-prefill.md](chunked-prefill.md).
