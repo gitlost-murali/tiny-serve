@@ -53,3 +53,43 @@ class StaticKVCache:
         """Advance the lengths of the given slots by the number of tokens."""
         for slot in slots:
             self.lengths[slot] += num_tokens
+
+
+class PagedKVCache:
+    """A KV cache that gives each slot small blocks of memory as it grows."""
+
+    def __init__(
+        self,
+        num_layers: int,
+        num_slots: int,
+        num_blocks: int,
+        block_size: int,
+        num_heads: int,
+        head_dim: int,
+        device: torch.device | str = "cpu",
+    ):
+        self.num_layers = num_layers
+        self.num_slots = num_slots
+        self.num_blocks = num_blocks
+        self.block_size = block_size
+        self.num_heads = num_heads
+        self.head_dim = head_dim
+
+        self.k = torch.zeros(num_layers, num_blocks, num_heads, block_size, head_dim, device=device)
+        self.v = torch.zeros(num_layers, num_blocks, num_heads, block_size, head_dim, device=device)
+
+        self.free_blocks = list(range(num_blocks))
+        self.slot_blocks: list[list[int]] = [[] for _ in range(num_slots)]
+        self.lengths = torch.zeros(num_slots, dtype=torch.long)
+
+    def write(self, layer: int, slots: list[int], new_k: torch.Tensor, new_v: torch.Tensor):
+        """Write new keys and values for the given slots at the current lengths."""
+        pass
+
+    def read(self, layer: int, total_len: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return the first total_len keys and values of the slots that were just written."""
+        raise NotImplementedError
+
+    def advance(self, slots: list[int], num_tokens: int):
+        """Advance the lengths of the given slots by the number of tokens."""
+        raise NotImplementedError
