@@ -13,6 +13,7 @@ from tiny_serve.sampling import GREEDY, SamplingParams, sample
 class Request:
     id: uuid.UUID
     prompt: list[int]
+    to_prefill: list[int]
     max_new_tokens: int
     sampling_params: SamplingParams
     generated_tokens: list[int] = field(default_factory=list)
@@ -20,13 +21,13 @@ class Request:
 
     @property
     def is_prefilled(self) -> bool:
-        return self.num_prefilled == len(self.prompt)
+        return self.num_prefilled == len(self.to_prefill)
 
     def next_tokens(self, chunk_size: int) -> list[int]:
         """The tokens the model should see next. Only looks, changes nothing."""
         if self.is_prefilled:
             return self.generated_tokens[-1:]
-        return self.prompt[self.num_prefilled : self.num_prefilled + chunk_size]
+        return self.to_prefill[self.num_prefilled : self.num_prefilled + chunk_size]
 
 
 class InferenceEngine:
@@ -60,6 +61,7 @@ class InferenceEngine:
             Request(
                 id=request_id,
                 prompt=prompt,
+                to_prefill=prompt,
                 max_new_tokens=max_new_tokens,
                 sampling_params=sampling_params,
             )
@@ -71,7 +73,7 @@ class InferenceEngine:
         """Fill the free slots, prefill one chunk, then decode one token per ready request."""
         for slot in range(self.kv_cache.num_slots):
             if slot not in self.running and self.waiting:
-                if not self.kv_cache.reserve(slot, len(self.waiting[0].prompt)):
+                if not self.kv_cache.reserve(slot, len(self.waiting[0].to_prefill)):
                     break
                 self.running[slot] = self.waiting.popleft()
 
@@ -89,7 +91,10 @@ class InferenceEngine:
                 self._add_token(slot=slot, token=int(next_token))
 
         # Decode, but skip requests that are still in the middle of their prompt
-        slots = [slot for slot, request in self.running.items() if request.is_prefilled]
+        slots = self._prefilled_slots()
+        while not self.kv_cache.can_grow(slots):
+            self._pause_newest()
+            slots = self._prefilled_slots()
         if not slots:
             return
         # get all last tokens, one row per slot
@@ -105,6 +110,18 @@ class InferenceEngine:
         while self.waiting or self.running:
             self.step()
         return self.answers
+
+    def _prefilled_slots(self) -> list[int]:
+        return [slot for slot, request in self.running.items() if request.is_prefilled]
+
+    def _pause_newest(self) -> None:
+        """Take the newest request out of its slot, so the others get its blocks."""
+        slot, request = self.running.popitem()
+        self.kv_cache.free(slot)
+        # The tokens it already generated are kept, but their k and v are gone
+        request.to_prefill = request.prompt + request.generated_tokens
+        request.num_prefilled = 0
+        self.waiting.appendleft(request)
 
     def _add_token(self, slot: int, token: int) -> None:
         request = self.running[slot]

@@ -61,6 +61,10 @@ class StaticKVCache:
         """Always True, the memory of every slot is already reserved."""
         return True
 
+    def can_grow(self, slots: list[int]) -> bool:
+        """Always True, the memory of every slot is already reserved."""
+        return True
+
     def free(self, slot: int) -> None:
         """Make the slot empty, so another request can use it."""
         self.lengths[slot] = 0
@@ -145,6 +149,14 @@ class PagedKVCache:
             return False
         self.slot_blocks[slot] = [self.free_blocks.pop() for _ in range(num_blocks_needed)]
         return True
+
+    def can_grow(self, slots: list[int]) -> bool:
+        """Are there enough free blocks for one more token in each of these slots?"""
+        num_full = 0
+        for slot in slots:
+            if len(self.slot_blocks[slot]) * self.block_size == int(self.lengths[slot]):
+                num_full += 1
+        return num_full <= len(self.free_blocks)
 
     def free(self, slot: int) -> None:
         """Make the slot empty and give its blocks back."""
