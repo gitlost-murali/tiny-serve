@@ -16,7 +16,7 @@ Qwen3-0.6B in float32 on a GTX 1060 6 GB.
 | Chunked prefill | Longest wait of running requests when a long prompt joins | 363 ms | **106 ms** |
 | Paged KV | Requests running at once with the same memory, on average | 3.5 | **9.8** |
 
-Chunked prefill has a price: the long prompt gets its first token after 804 ms instead of 363 ms. Paged KV makes that run only 1.3 times faster, because one long request slows down the whole batch.
+Chunked prefill has a price: the long prompt gets its first token after 804 ms instead of 363 ms. With paged KV, almost three times as many requests run at once, but the test finishes only 1.3 times faster, because one long request slows down the whole batch.
 
 Full log and how it is measured: [notes/benchmarks.md](notes/benchmarks.md).
 
