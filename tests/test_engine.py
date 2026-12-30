@@ -2,6 +2,7 @@ import torch
 
 from tests.tiny_model import tiny_cache, tiny_random_model
 from tiny_serve.engine import InferenceEngine
+from tiny_serve.kv_cache import PagedKVCache
 from tiny_serve.qwen3.model import Qwen3ForCausalLM_own
 from tiny_serve.sampling import SamplingParams
 
@@ -25,7 +26,7 @@ def test_prompt_joins_as_soon_as_a_slot_is_free():
     prompt_a, prompt_b, prompt_c = (torch.randint(0, 1000, (n,)).tolist() for n in (4, 6, 3))
 
     # Three prompts but only two slots, so C has to wait
-    engine = InferenceEngine(model, num_slots=2, max_len=16)
+    engine = InferenceEngine(model, tiny_cache(num_slots=2, max_len=16, device="cuda"))
     a = engine.add_request(prompt_a, max_new_tokens=2)
     b = engine.add_request(prompt_b, max_new_tokens=8)
     c = engine.add_request(prompt_c, max_new_tokens=3)
@@ -45,13 +46,13 @@ def test_request_stops_at_end_token():
     prompt = torch.randint(0, 1000, (4,)).tolist()
 
     # Nothing stops this one, so it writes all 8 tokens
-    engine = InferenceEngine(model, num_slots=1, max_len=16)
+    engine = InferenceEngine(model, tiny_cache(num_slots=1, max_len=16))
     request = engine.add_request(prompt, max_new_tokens=8)
     all_tokens = engine.run()[request]
     assert len(all_tokens) == 8
 
     # Say the 2nd new token is the end token. It should be the last one in the answer.
-    engine = InferenceEngine(model, num_slots=1, max_len=16, end_token_id=all_tokens[1])
+    engine = InferenceEngine(model, tiny_cache(num_slots=1, max_len=16), end_token_id=all_tokens[1])
     request = engine.add_request(prompt, max_new_tokens=8)
     assert engine.run()[request] == all_tokens[:2]
 
@@ -62,7 +63,7 @@ def test_each_request_uses_its_own_sampling_settings():
     prompt = torch.randint(0, 1000, (4,)).tolist()
 
     # Same prompt in the same batch, only the sampling settings differ
-    engine = InferenceEngine(model, num_slots=4, max_len=16)
+    engine = InferenceEngine(model, tiny_cache(num_slots=4, max_len=16))
     greedy = engine.add_request(prompt, max_new_tokens=8)
     sampled = engine.add_request(
         prompt, max_new_tokens=8, sampling_params=SamplingParams(temperature=1.0)
@@ -86,7 +87,7 @@ def test_long_prompt_does_not_stop_the_running_request():
     model = tiny_random_model()
     short_prompt, long_prompt = (torch.randint(0, 1000, (n,)).tolist() for n in (3, 10))
 
-    engine = InferenceEngine(model, num_slots=2, max_len=16, chunk_size=4)
+    engine = InferenceEngine(model, tiny_cache(num_slots=2, max_len=16), chunk_size=4)
     short = engine.add_request(short_prompt, max_new_tokens=8)
     engine.step()  # prefill gives the 1st token, decode the 2nd
     long = engine.add_request(long_prompt, max_new_tokens=3)
@@ -110,7 +111,7 @@ def test_only_one_chunk_per_step():
     model = tiny_random_model()
     prompt_a, prompt_b = (torch.randint(0, 1000, (8,)).tolist() for _ in range(2))
 
-    engine = InferenceEngine(model, num_slots=2, max_len=16, chunk_size=4)
+    engine = InferenceEngine(model, tiny_cache(num_slots=2, max_len=16), chunk_size=4)
     engine.add_request(prompt_a, max_new_tokens=8)
     engine.add_request(prompt_b, max_new_tokens=8)
 
@@ -120,3 +121,25 @@ def test_only_one_chunk_per_step():
         engine.step()
         num_tokens.append([len(engine.running[slot].generated_tokens) for slot in (0, 1)])
     assert num_tokens == [[0, 0], [2, 0], [3, 0], [4, 2]]
+
+
+def test_paged_cache_gives_the_same_answers_as_static_cache():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    prompts = [torch.randint(0, 1000, (n,)).tolist() for n in (3, 10, 6)]
+
+    static = tiny_cache(num_slots=2, max_len=16)
+    # The three requests need 2 + 4 + 3 blocks, so the last one has to reuse some
+    paged = PagedKVCache(
+        num_layers=2, num_slots=2, num_blocks=7, block_size=4, num_heads=8, head_dim=128
+    )
+
+    answers = []
+    for cache in (static, paged):
+        engine = InferenceEngine(model, cache, chunk_size=4)
+        requests = [engine.add_request(prompt, max_new_tokens=6) for prompt in prompts]
+        results = engine.run()
+        answers.append([results[request] for request in requests])
+
+    assert answers[0] == answers[1]
+    assert len(paged.free_blocks) == 7
