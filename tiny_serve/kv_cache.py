@@ -1,4 +1,7 @@
+import math
+
 import torch
+from torch.nn.utils.rnn import pad_sequence
 
 
 class StaticKVCache:
@@ -84,11 +87,43 @@ class PagedKVCache:
 
     def write(self, layer: int, slots: list[int], new_k: torch.Tensor, new_v: torch.Tensor):
         """Write new keys and values for the given slots at the current lengths."""
-        pass
+        if layer == 0:
+            self._set_write_positions(slots, num_tokens=new_k.shape[2])
+
+        self.k[layer][self.block_ids, :, self.offsets] = new_k.transpose(1, 2)
+        self.v[layer][self.block_ids, :, self.offsets] = new_v.transpose(1, 2)
 
     def read(self, layer: int, total_len: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Return the first total_len keys and values of the slots that were just written."""
-        raise NotImplementedError
+        k = self.k[layer][self.padded_blocks]  # slots, blocks, heads, block_size, head_dim
+        v = self.v[layer][self.padded_blocks]
+        k = k.transpose(1, 2).flatten(2, 3)  # slots, heads, tokens, head_dim
+        v = v.transpose(1, 2).flatten(2, 3)
+        return k[:, :, :total_len], v[:, :, :total_len]
+
+    def _set_write_positions(self, slots: list[int], num_tokens: int) -> None:
+        self._take_blocks(slots, num_tokens)
+
+        # Slots can own different numbers of blocks, so shorter lists are filled up with 0
+        owned = [torch.tensor(self.slot_blocks[slot]) for slot in slots]
+        padded_blocks = pad_sequence(owned, batch_first=True)  # slots, blocks
+
+        token_positions = self.lengths[slots].unsqueeze(1) + torch.arange(num_tokens)
+        block_ids = padded_blocks.gather(1, token_positions // self.block_size)  # slots, num_tokens
+        offsets = token_positions % self.block_size  # slots, num_tokens
+
+        self.padded_blocks = padded_blocks.to(self.k.device)
+        self.block_ids = block_ids.to(self.k.device)
+        self.offsets = offsets.to(self.k.device)
+
+    def _take_blocks(self, slots: list[int], num_tokens: int) -> None:
+        """Give each slot enough blocks for its new tokens."""
+        for slot in slots:
+            num_needed = math.ceil((int(self.lengths[slot]) + num_tokens) / self.block_size)
+            while len(self.slot_blocks[slot]) < num_needed:
+                if not self.free_blocks:
+                    raise ValueError(f"No free blocks left for slot {slot}")
+                self.slot_blocks[slot].append(self.free_blocks.pop())
 
     def advance(self, slots: list[int], num_tokens: int):
         """Advance the lengths of the given slots by the number of tokens."""
