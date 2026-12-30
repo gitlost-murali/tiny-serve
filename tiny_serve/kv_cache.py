@@ -106,18 +106,17 @@ class PagedKVCache:
 
         # Slots can own different numbers of blocks, so shorter lists are filled up with 0
         owned = [torch.tensor(self.slot_blocks[slot]) for slot in slots]
-        padded_blocks = pad_sequence(owned, batch_first=True)  # slots, blocks
+        padded_blocks = pad_sequence(owned, batch_first=True)
 
         token_positions = self.lengths[slots].unsqueeze(1) + torch.arange(num_tokens)
-        block_ids = padded_blocks.gather(1, token_positions // self.block_size)  # slots, num_tokens
-        offsets = token_positions % self.block_size  # slots, num_tokens
+        block_ids = padded_blocks.gather(1, token_positions // self.block_size)
+        offsets = token_positions % self.block_size
 
         self.padded_blocks = padded_blocks.to(self.k.device)
         self.block_ids = block_ids.to(self.k.device)
         self.offsets = offsets.to(self.k.device)
 
     def _take_blocks(self, slots: list[int], num_tokens: int) -> None:
-        """Give each slot enough blocks for its new tokens."""
         for slot in slots:
             num_needed = math.ceil((int(self.lengths[slot]) + num_tokens) / self.block_size)
             while len(self.slot_blocks[slot]) < num_needed:
