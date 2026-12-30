@@ -71,6 +71,8 @@ class InferenceEngine:
         """Fill the free slots, prefill one chunk, then decode one token per ready request."""
         for slot in range(self.kv_cache.num_slots):
             if slot not in self.running and self.waiting:
+                if not self.kv_cache.reserve(slot, len(self.waiting[0].prompt)):
+                    break
                 self.running[slot] = self.waiting.popleft()
 
         # One chunk per step, for the request that has been running the longest

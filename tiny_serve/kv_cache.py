@@ -57,6 +57,10 @@ class StaticKVCache:
         for slot in slots:
             self.lengths[slot] += num_tokens
 
+    def reserve(self, slot: int, num_tokens: int) -> bool:
+        """Always True, the memory of every slot is already reserved."""
+        return True
+
     def free(self, slot: int) -> None:
         """Make the slot empty, so another request can use it."""
         self.lengths[slot] = 0
@@ -133,6 +137,14 @@ class PagedKVCache:
         """Advance the lengths of the given slots by the number of tokens."""
         for slot in slots:
             self.lengths[slot] += num_tokens
+
+    def reserve(self, slot: int, num_tokens: int) -> bool:
+        """Take the blocks for a prompt. Return False if there aren't enough."""
+        num_blocks_needed = math.ceil(num_tokens / self.block_size)
+        if num_blocks_needed > len(self.free_blocks):
+            return False
+        self.slot_blocks[slot] = [self.free_blocks.pop() for _ in range(num_blocks_needed)]
+        return True
 
     def free(self, slot: int) -> None:
         """Make the slot empty and give its blocks back."""
