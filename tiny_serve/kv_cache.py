@@ -92,4 +92,5 @@ class PagedKVCache:
 
     def advance(self, slots: list[int], num_tokens: int):
         """Advance the lengths of the given slots by the number of tokens."""
-        raise NotImplementedError
+        for slot in slots:
+            self.lengths[slot] += num_tokens
