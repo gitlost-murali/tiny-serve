@@ -39,3 +39,28 @@ def test_paged_cache_gives_the_same_k_and_v_with_fewer_blocks():
         paged.advance(slots, num_tokens)
         assert paged.lengths.tolist() == static.lengths.tolist()
         assert len(paged.free_blocks) == num_free
+
+
+def test_freed_blocks_can_be_used_by_other_slots():
+    cache = PagedKVCache(
+        num_layers=1, num_slots=2, num_blocks=2, block_size=4, num_heads=2, head_dim=4
+    )
+
+    # Slot 0 takes both blocks, then its request finishes
+    old_k, old_v = torch.randn(1, 2, 8, 4), torch.randn(1, 2, 8, 4)
+    cache.write(layer=0, slots=[0], new_k=old_k, new_v=old_v)
+    cache.advance(slots=[0], num_tokens=8)
+    assert len(cache.free_blocks) == 0
+
+    cache.free(slot=0)
+    assert len(cache.free_blocks) == 2
+    assert cache.lengths.tolist() == [0, 0]
+
+    # Now there is one block for a new request in each slot
+    k, v = torch.randn(2, 2, 3, 4), torch.randn(2, 2, 3, 4)
+    cache.write(layer=0, slots=[0, 1], new_k=k, new_v=v)
+
+    read_k, read_v = cache.read(layer=0, total_len=3)
+    assert torch.equal(read_k, k)
+    assert torch.equal(read_v, v)
+    assert len(cache.free_blocks) == 0
