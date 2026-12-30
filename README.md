@@ -6,14 +6,16 @@ Starting point: a small Qwen3 model in plain PyTorch, checked against Hugging Fa
 
 ## Results so far
 
-Qwen3-0.6B in float32 on a GTX 1060 6 GB, one prompt at a time, greedy.
+Qwen3-0.6B in float32 on a GTX 1060 6 GB.
 
-| Prompt | New tokens | Change | Time to first token | Time per output token | Tokens/s |
-|---|---|---|---|---|---|
-| 14 tokens | 200 | No KV cache | 42 ms | 102 ms | 9.8 |
-| 14 tokens | 200 | KV cache | 44 ms | 38 ms | 26.6 |
-| 489 tokens | 20 | No KV cache | 338 ms | 359 ms | 2.8 |
-| 489 tokens | 20 | KV cache | 307 ms | 37 ms | 19.8 |
+| Change | Measured | Before | After |
+|---|---|---|---|
+| KV cache | Time per output token, 489-token prompt | 359 ms | **37 ms** |
+| Batching | Tokens/s, 1 prompt vs. 32 together | 29 | **661** |
+| Continuous batching | Tokens/s, 32 requests of different lengths, 8 at a time | 123 | **139** |
+| Chunked prefill | Longest wait of running requests when a long prompt joins | 363 ms | **106 ms** |
+
+Chunked prefill has a price: the long prompt gets its first token after 804 ms instead of 363 ms.
 
 Full log and how it is measured: [notes/benchmarks.md](notes/benchmarks.md).
 
@@ -23,7 +25,7 @@ Full log and how it is measured: [notes/benchmarks.md](notes/benchmarks.md).
 |-----|---------------------------------------------------------------------|---------------------------------------|---------------------------------------------------|
 | 01 ✅ | Forward pass from scratch (small Qwen3)                             | Architecture                          | Logits and greedy tokens match Hugging Face       |
 | 02 ✅ | KV cache + sampling                                                 | Prefill vs. decode                    | Time to first token, time per output token        |
-| 03  | Continuous batching + chunked prefill                               | Scheduling                            | Throughput and latency under load                 |
+| 03 ✅ | Continuous batching + chunked prefill                               | Scheduling                            | Throughput and latency under load                 |
 | 04  | Paged KV                                                            | Memory management                     | KV memory wasted, max concurrent sequences        |
 | 05  | Prefix sharing for G samples per prompt                             | Copy-on-write KV blocks               | Memory saved per group                            |
 | 06  | Group-aware scheduling (minimize time until a whole group finishes) | Serving for RL                        | Time until the last sample in a group finishes    |
