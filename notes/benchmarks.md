@@ -98,3 +98,14 @@ What we expected and what costs us time: [continuous-batching.md](continuous-bat
 | 64 | 106 ms | 804 ms |
 
 All chunk sizes and who this helps: [chunked-prefill.md](chunked-prefill.md).
+
+### Paged KV
+
+2026-12-30. 32 short and long requests, both caches with room for 2048 tokens. Run `uv run python benchmarks/paged.py`.
+
+| Version | Total | Tokens/s | Requests running at once, on average |
+|---|---|---|---|
+| Static cache, 4 slots | 23.0 s | 72 | 3.5 |
+| Paged cache, 32 slots | 17.9 s | 92 | 9.8 |
+
+Why it is not three times faster: [paged-kv.md](paged-kv.md).

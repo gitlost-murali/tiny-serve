@@ -51,3 +51,41 @@ It can't happen in every step, because a request needs a new block only once eve
 - **Keep a few blocks free** when a new request starts, so we run out less often.
 
 The second one is close to chapter 05, where requests with the same prompt share blocks. A paused request could find its own old blocks in the same way. So we leave pausing simple for now and look at this case again after chapter 05.
+
+## What we expected and what happened
+
+The test has 32 requests. Three in four prompts are short (10 to 60 tokens), one in four is long (200 to 400), and every answer has 10 to 100 tokens. Both caches have room for 2048 tokens, about 470 MB. We allow up to 512 tokens per request, so the static cache can only have 4 slots.
+
+| Version | Total time | Tokens/s | Running at once (average / most) | Part of the memory in use | Pauses |
+|---|---|---|---|---|---|
+| `StaticKVCache`, 4 slots | 23.0 s | 72 | 3.5 / 4 | 23% | 0 |
+| `PagedKVCache`, 4 slots | 23.6 s | 70 | 3.5 / 4 | 23% | 0 |
+| `PagedKVCache`, 32 slots | 17.9 s | 92 | 9.8 / 19 | 55% | 14 |
+
+Every request got the same answer in all three versions.
+
+| Question | Guess before | Measured |
+|---|---|---|
+| How many requests run at once on average with 32 slots? | 12 | 9.8 |
+| How much slower is a paged step with 4 slots each? | 1 to 3 ms | about 1 ms |
+| How much faster is the whole run with 32 slots? | 2 times | **1.3 times** |
+
+**The paged cache keeps its promise on memory.** With the same 470 MB, almost three times as many requests run at once. Finding the blocks costs almost nothing.
+
+**But the run is only 1.3 times faster, because one long request slows down everyone.** We expected a step for 12 requests to take about as long as a step for 4. It took more than twice as long. This is one decode step with 12 requests:
+
+| Tokens in the cache | Static | Paged |
+|---|---|---|
+| all 12 have 50 | 40 ms | 43 ms |
+| 11 have 50, one has 400 | 99 ms | 97 ms |
+| all 12 have 400 | 99 ms | 103 ms |
+
+`read` returns a rectangle, so every row is as long as the longest request. The short ones are filled up with padding, and we copy it and compute attention over it, although the mask hides it. That's why one long request costs as much as twelve. With 4 slots this hardly shows, because the GPU has room to spare.
+
+So the blocks save memory where we store k and v, but `read` builds the full rectangle again for every layer. vLLM avoids this with attention code that reads the blocks directly.
+
+**Pausing was cheap here.** The 14 pauses added about 400 tokens of prefill to the 3300 we need anyway. With 12 slots instead of 32 there was only one pause and the total time was about the same.
+
+**This test suits the paged cache.** It gains because most requests are much shorter than the 512 tokens we allow. If all requests were close to the limit, both caches would run about the same number.
+
+Run `uv run python benchmarks/paged.py` for the first table. It ran twice on 2026-12-30, and the numbers are the average. The step times come from a small separate test.

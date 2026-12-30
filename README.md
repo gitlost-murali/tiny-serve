@@ -14,8 +14,9 @@ Qwen3-0.6B in float32 on a GTX 1060 6 GB.
 | Batching | Tokens/s, 1 prompt vs. 32 together | 29 | **661** |
 | Continuous batching | Tokens/s, 32 requests of different lengths, 8 at a time | 123 | **139** |
 | Chunked prefill | Longest wait of running requests when a long prompt joins | 363 ms | **106 ms** |
+| Paged KV | Requests running at once with the same memory, on average | 3.5 | **9.8** |
 
-Chunked prefill has a price: the long prompt gets its first token after 804 ms instead of 363 ms.
+Chunked prefill has a price: the long prompt gets its first token after 804 ms instead of 363 ms. Paged KV makes that run only 1.3 times faster, because one long request slows down the whole batch.
 
 Full log and how it is measured: [notes/benchmarks.md](notes/benchmarks.md).
 
@@ -26,7 +27,7 @@ Full log and how it is measured: [notes/benchmarks.md](notes/benchmarks.md).
 | 01 ✅ | Forward pass from scratch (small Qwen3)                             | Architecture                          | Logits and greedy tokens match Hugging Face       |
 | 02 ✅ | KV cache + sampling                                                 | Prefill vs. decode                    | Time to first token, time per output token        |
 | 03 ✅ | Continuous batching + chunked prefill                               | Scheduling                            | Throughput and latency under load                 |
-| 04  | Paged KV                                                            | Memory management                     | KV memory wasted, max concurrent sequences        |
+| 04 ✅ | Paged KV                                                            | Memory management                     | KV memory wasted, max concurrent sequences        |
 | 05  | Prefix sharing for G samples per prompt                             | Copy-on-write KV blocks               | Memory saved per group                            |
 | 06  | Group-aware scheduling (minimize time until a whole group finishes) | Serving for RL                        | Time until the last sample in a group finishes    |
 | 07  | CUDA graphs / torch.compile for decode                              | Launch overhead                       | Decode step time                                  |
