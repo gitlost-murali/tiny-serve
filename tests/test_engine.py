@@ -169,3 +169,57 @@ def test_request_waits_until_there_are_enough_blocks_for_its_prompt():
     for request, prompt in ((a, prompt_a), (b, prompt_b), (c, prompt_c)):
         assert answers[request] == generate_without_cache(model, prompt, 2)
     assert len(cache.free_blocks) == 4
+
+
+def test_newest_request_is_paused_when_the_blocks_run_out():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    prompt_a, prompt_b, prompt_c = (torch.randint(0, 1000, (n,)).tolist() for n in (7, 8, 3))
+
+    # With chunks of 8, B is paused after its first token. With 4, in the middle of its prompt.
+    for chunk_size in (8, 4):
+        # The prompts of A and B take 2 blocks each, so A finds no free block for its 9th token
+        cache = PagedKVCache(
+            num_layers=2, num_slots=2, num_blocks=4, block_size=4, num_heads=8, head_dim=128
+        )
+        engine = InferenceEngine(model, cache, chunk_size=chunk_size)
+        a = engine.add_request(prompt_a, max_new_tokens=6)
+        b = engine.add_request(prompt_b, max_new_tokens=6)
+        c = engine.add_request(prompt_c, max_new_tokens=8)
+
+        engine.step()
+        while len(engine.running) == 2:
+            engine.step()
+
+        # B is newer than A, so B is paused. It is still ahead of C.
+        assert [request.id for request in engine.running.values()] == [a]
+        assert [request.id for request in engine.waiting] == [b, c]
+
+        # Pausing does not change the answers
+        answers = engine.run()
+        assert answers[a] == generate_without_cache(model, prompt_a, 6)
+        assert answers[b] == generate_without_cache(model, prompt_b, 6)
+        assert answers[c] == generate_without_cache(model, prompt_c, 8)
+        assert len(cache.free_blocks) == 4
+
+
+def test_request_can_be_paused_twice():
+    torch.manual_seed(1)
+    model = tiny_random_model()
+    prompt_a, prompt_b, prompt_c = (torch.randint(0, 1000, (n,)).tolist() for n in (4, 3, 3))
+
+    # C is the newest, so it makes room for the others. It starts again when B is done, but A keeps
+    # growing and C has to make room once more.
+    cache = PagedKVCache(
+        num_layers=2, num_slots=3, num_blocks=4, block_size=4, num_heads=8, head_dim=128
+    )
+    engine = InferenceEngine(model, cache)
+    a = engine.add_request(prompt_a, max_new_tokens=8)
+    b = engine.add_request(prompt_b, max_new_tokens=3)
+    c = engine.add_request(prompt_c, max_new_tokens=6)
+    answers = engine.run()
+
+    assert answers[a] == generate_without_cache(model, prompt_a, 8)
+    assert answers[b] == generate_without_cache(model, prompt_b, 3)
+    assert answers[c] == generate_without_cache(model, prompt_c, 6)
+    assert len(cache.free_blocks) == 4
