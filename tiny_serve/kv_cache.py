@@ -57,6 +57,10 @@ class StaticKVCache:
         for slot in slots:
             self.lengths[slot] += num_tokens
 
+    def free(self, slot: int) -> None:
+        """Make the slot empty, so another request can use it."""
+        self.lengths[slot] = 0
+
 
 class PagedKVCache:
     """A KV cache that gives each slot small blocks of memory as it grows."""
@@ -128,3 +132,9 @@ class PagedKVCache:
         """Advance the lengths of the given slots by the number of tokens."""
         for slot in slots:
             self.lengths[slot] += num_tokens
+
+    def free(self, slot: int) -> None:
+        """Make the slot empty and give its blocks back."""
+        self.free_blocks.extend(self.slot_blocks[slot])
+        self.slot_blocks[slot] = []
+        self.lengths[slot] = 0

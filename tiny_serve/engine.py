@@ -120,4 +120,4 @@ class InferenceEngine:
         if reached_max or token == self.end_token_id:
             self.answers[request.id] = request.generated_tokens
             del self.running[slot]
-            self.kv_cache.lengths[slot] = 0
+            self.kv_cache.free(slot)
