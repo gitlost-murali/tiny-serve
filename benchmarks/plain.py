@@ -1,4 +1,4 @@
-"""Plain batching, the version we compare the engine with."""
+"""The simple versions we compare the engine with."""
 
 from collections.abc import Iterator
 
@@ -21,3 +21,17 @@ def plain_batching(
         input_ids = logits[:, -1].argmax(dim=-1, keepdim=True)
         # tolist waits for the GPU, so the time between two yields is the time of one call
         yield input_ids.flatten().tolist()
+
+
+@torch.no_grad()
+def without_kv_cache(
+    model: Qwen3ForCausalLM_own, prompt: list[int], max_new_tokens: int
+) -> list[int]:
+    """Send the full text again for every new token."""
+    tokens = list(prompt)
+    for _ in range(max_new_tokens):
+        # The model needs a cache to run, but every call gets an empty one
+        cache = static_cache(model, num_slots=1, max_len=len(tokens))
+        logits, _ = model(torch.tensor([tokens], device=model.device), cache, slots=[0])
+        tokens.append(int(logits[0, -1].argmax()))
+    return tokens[len(prompt) :]
