@@ -223,3 +223,34 @@ def test_request_can_be_paused_twice():
     assert answers[b] == generate_without_cache(model, prompt_b, 3)
     assert answers[c] == generate_without_cache(model, prompt_c, 6)
     assert len(cache.free_blocks) == 4
+
+
+def test_samples_of_the_same_prompt_share_its_blocks():
+    torch.manual_seed(0)
+    model = tiny_random_model()
+    prompt, other_prompt = (torch.randint(0, 1000, (n,)).tolist() for n in (10, 6))
+
+    cache = PagedKVCache(
+        num_layers=2, num_slots=3, num_blocks=12, block_size=4, num_heads=8, head_dim=128
+    )
+    engine = InferenceEngine(model, cache, chunk_size=4)
+    sample_lengths = (5, 8, 9, 6)
+    samples = [engine.add_request(prompt, max_new_tokens=n) for n in sample_lengths]
+    other = engine.add_request(other_prompt, max_new_tokens=4)
+
+    # The first sample needs 3 steps for the prompt. The others wait for it.
+    for _ in range(3):
+        engine.step()
+        assert [request.id for request in engine.running.values()] == samples[:1]
+
+    # Now two more start. All three share the 2 full blocks and have 1 block of their own.
+    engine.step()
+    assert [request.id for request in engine.running.values()] == samples[:3]
+    assert len(cache.free_blocks) == 12 - (2 + 3)
+
+    # The 4th sample starts when the first is done, from a sample that is already longer
+    answers = engine.run()
+    for sample, num_tokens in zip(samples, sample_lengths, strict=True):
+        assert answers[sample] == generate_without_cache(model, prompt, num_tokens)
+    assert answers[other] == generate_without_cache(model, other_prompt, 4)
+    assert len(cache.free_blocks) == 12
