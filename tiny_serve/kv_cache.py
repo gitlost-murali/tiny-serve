@@ -65,6 +65,12 @@ class StaticKVCache:
         """Always True, the memory of every slot is already reserved."""
         return True
 
+    def fork(self, from_slot: int, to_slot: int, num_shared_tokens: int) -> None:
+        """Start to_slot with a copy of the first num_shared_tokens of from_slot."""
+        for cache in (self.k, self.v):
+            cache[:, to_slot, :, :num_shared_tokens] = cache[:, from_slot, :, :num_shared_tokens]
+        self.lengths[to_slot] = num_shared_tokens
+
     def free(self, slot: int) -> None:
         """Make the slot empty, so another request can use it."""
         self.lengths[slot] = 0
