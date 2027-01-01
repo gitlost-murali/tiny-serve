@@ -131,3 +131,52 @@ def test_reserved_blocks_can_be_shared():
     assert len(cache.free_blocks) == 1
     cache.free(slot=1)
     assert sorted(cache.free_blocks) == [0, 1, 2]
+
+
+def test_slots_do_not_overwrite_each_other_in_a_half_full_block():
+    cache = PagedKVCache(
+        num_layers=1, num_slots=2, num_blocks=4, block_size=4, num_heads=2, head_dim=4
+    )
+
+    # A 6-token prompt fills one block and half of the next one
+    prompt_k, prompt_v = torch.randn(1, 2, 6, 4), torch.randn(1, 2, 6, 4)
+    cache.write(layer=0, slots=[0], new_k=prompt_k, new_v=prompt_v)
+    cache.advance(slots=[0], num_tokens=6)
+    cache.fork(from_slot=0, to_slot=1, num_shared_tokens=6)
+
+    # Both slots write their own 7th token
+    new_k, new_v = torch.randn(2, 2, 1, 4), torch.randn(2, 2, 1, 4)
+    cache.write(layer=0, slots=[0, 1], new_k=new_k, new_v=new_v)
+    cache.advance(slots=[0, 1], num_tokens=1)
+
+    k, v = cache.read(layer=0, total_len=7)
+    for slot in range(2):
+        assert torch.equal(k[slot], torch.cat([prompt_k[0], new_k[slot]], dim=1))
+        assert torch.equal(v[slot], torch.cat([prompt_v[0], new_v[slot]], dim=1))
+
+    # The full block is still shared, only the half full one exists twice
+    assert len(cache.free_blocks) == 1
+    cache.free(slot=0)
+    assert len(cache.free_blocks) == 2
+    cache.free(slot=1)
+    assert sorted(cache.free_blocks) == [0, 1, 2, 3]
+
+
+def test_share_only_the_start_of_a_longer_slot():
+    cache = PagedKVCache(
+        num_layers=2, num_slots=2, num_blocks=5, block_size=4, num_heads=2, head_dim=4
+    )
+
+    # Slot 0 has 10 tokens in three blocks. The 6 shared ones end in its second block.
+    old_k, old_v = torch.randn(2, 1, 2, 10, 4), torch.randn(2, 1, 2, 10, 4)
+    for layer in range(2):
+        cache.write(layer, slots=[0], new_k=old_k[layer], new_v=old_v[layer])
+    cache.advance(slots=[0], num_tokens=10)
+    cache.fork(from_slot=0, to_slot=1, num_shared_tokens=6)
+
+    new_k, new_v = torch.randn(2, 1, 2, 1, 4), torch.randn(2, 1, 2, 1, 4)
+    for layer in range(2):
+        cache.write(layer, slots=[1], new_k=new_k[layer], new_v=new_v[layer])
+        k, v = cache.read(layer, total_len=7)
+        assert torch.equal(k, torch.cat([old_k[layer, :, :, :6], new_k[layer]], dim=2))
+        assert torch.equal(v, torch.cat([old_v[layer, :, :, :6], new_v[layer]], dim=2))
