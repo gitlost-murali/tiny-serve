@@ -64,3 +64,70 @@ def test_freed_blocks_can_be_used_by_other_slots():
     assert torch.equal(read_k, k)
     assert torch.equal(read_v, v)
     assert len(cache.free_blocks) == 0
+
+
+def test_shared_blocks_are_free_when_the_last_slot_is_done():
+    cache = PagedKVCache(
+        num_layers=1, num_slots=2, num_blocks=3, block_size=4, num_heads=2, head_dim=4
+    )
+
+    # An 8-token prompt fills two blocks. Slot 1 starts with the same two, so it takes no new ones.
+    prompt_k, prompt_v = torch.randn(1, 2, 8, 4), torch.randn(1, 2, 8, 4)
+    cache.write(layer=0, slots=[0], new_k=prompt_k, new_v=prompt_v)
+    cache.advance(slots=[0], num_tokens=8)
+    cache.fork(from_slot=0, to_slot=1, num_shared_tokens=8)
+    assert cache.lengths.tolist() == [8, 8]
+    assert len(cache.free_blocks) == 1
+
+    # Slot 0 is done, but slot 1 still needs both blocks
+    cache.free(slot=0)
+    assert len(cache.free_blocks) == 1
+
+    # Slot 1 goes on with its own token and still sees the prompt
+    new_k, new_v = torch.randn(1, 2, 1, 4), torch.randn(1, 2, 1, 4)
+    cache.write(layer=0, slots=[1], new_k=new_k, new_v=new_v)
+    cache.advance(slots=[1], num_tokens=1)
+    k, v = cache.read(layer=0, total_len=9)
+    assert torch.equal(k, torch.cat([prompt_k, new_k], dim=2))
+    assert torch.equal(v, torch.cat([prompt_v, new_v], dim=2))
+
+    # Now nobody uses them. Every block is free again, and none is in the list twice.
+    cache.free(slot=1)
+    assert sorted(cache.free_blocks) == [0, 1, 2]
+
+
+def test_three_slots_share_blocks_twice_in_a_row():
+    cache = PagedKVCache(
+        num_layers=1, num_slots=3, num_blocks=3, block_size=4, num_heads=2, head_dim=4
+    )
+
+    # The second round uses the same blocks again, so nothing may be left over from the first
+    for _ in range(2):
+        prompt_k, prompt_v = torch.randn(1, 2, 8, 4), torch.randn(1, 2, 8, 4)
+        cache.write(layer=0, slots=[0], new_k=prompt_k, new_v=prompt_v)
+        cache.advance(slots=[0], num_tokens=8)
+        cache.fork(from_slot=0, to_slot=1, num_shared_tokens=8)
+        cache.fork(from_slot=0, to_slot=2, num_shared_tokens=8)
+
+        # Slot 2 still needs both blocks after the other two are done
+        cache.free(slot=0)
+        assert len(cache.free_blocks) == 1
+        cache.free(slot=1)
+        assert len(cache.free_blocks) == 1
+
+        cache.free(slot=2)
+        assert sorted(cache.free_blocks) == [0, 1, 2]
+
+
+def test_reserved_blocks_can_be_shared():
+    cache = PagedKVCache(
+        num_layers=1, num_slots=2, num_blocks=3, block_size=4, num_heads=2, head_dim=4
+    )
+
+    assert cache.reserve(slot=0, num_tokens=8)
+    cache.fork(from_slot=0, to_slot=1, num_shared_tokens=8)
+
+    cache.free(slot=0)
+    assert len(cache.free_blocks) == 1
+    cache.free(slot=1)
+    assert sorted(cache.free_blocks) == [0, 1, 2]
