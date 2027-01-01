@@ -166,11 +166,22 @@ class PagedKVCache:
 
     def fork(self, from_slot: int, to_slot: int, num_shared_tokens: int) -> None:
         """Start to_slot with the first num_shared_tokens of from_slot, using the same blocks."""
-        num_shared_blocks = math.ceil(num_shared_tokens / self.block_size)
+        num_shared_blocks = math.floor(num_shared_tokens / self.block_size)
         shared_blocks = self.slot_blocks[from_slot][:num_shared_blocks]
+        self.slot_blocks[to_slot] = shared_blocks
+
+        fractional_block_tokens = num_shared_tokens % self.block_size
+        if fractional_block_tokens:
+            self.slot_blocks[to_slot].append(self._take_block())
+            from_block = self.slot_blocks[from_slot][-1]
+            to_block = self.slot_blocks[to_slot][-1]
+            for cache in (self.k, self.v):
+                cache[:, to_block, :, :fractional_block_tokens] = cache[
+                    :, from_block, :, :fractional_block_tokens
+                ]
+
         for block in shared_blocks:
             self.num_users[block] += 1
-        self.slot_blocks[to_slot] = shared_blocks
         self.lengths[to_slot] = num_shared_tokens
 
     def free(self, slot: int) -> None:
