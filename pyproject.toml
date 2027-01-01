@@ -9,15 +9,17 @@ authors = [
 requires-python = ">=3.14,<3.15"
 dependencies = [
     "accelerate>=1.16.0",
+    "fastapi>=0.170.9",
     "huggingface-hub>=2.8.0",
     "ipython>=9.19.1",
     "safetensors>=0.8.0",
     "torch>=2.14.1",
     "transformers>=5.27.1",
+    "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
-tiny-serve = "tiny_serve:main"
+tiny-serve = "tiny_serve.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
@@ -28,6 +30,7 @@ module-root = ""
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "ipykernel>=7.4.0",
     "mypy>=2.5.0",
     "pre-commit>=4.7.0",
