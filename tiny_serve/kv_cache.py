@@ -97,6 +97,7 @@ class PagedKVCache:
         self.free_blocks = list(range(num_blocks))
         self.slot_blocks: list[list[int]] = [[] for _ in range(num_slots)]
         self.lengths = torch.zeros(num_slots, dtype=torch.long)
+        self.num_users = [0] * num_blocks  # how many slots use each block
 
     def write(self, layer: int, slots: list[int], new_k: torch.Tensor, new_v: torch.Tensor):
         """Write new keys and values for the given slots at the current lengths."""
@@ -135,7 +136,12 @@ class PagedKVCache:
             while len(self.slot_blocks[slot]) < num_needed:
                 if not self.free_blocks:
                     raise ValueError(f"No free blocks left for slot {slot}")
-                self.slot_blocks[slot].append(self.free_blocks.pop())
+                self.slot_blocks[slot].append(self._take_block())
+
+    def _take_block(self) -> int:
+        block = self.free_blocks.pop()
+        self.num_users[block] = 1
+        return block
 
     def advance(self, slots: list[int], num_tokens: int):
         """Advance the lengths of the given slots by the number of tokens."""
@@ -147,7 +153,7 @@ class PagedKVCache:
         num_blocks_needed = math.ceil(num_tokens / self.block_size)
         if num_blocks_needed > len(self.free_blocks):
             return False
-        self.slot_blocks[slot] = [self.free_blocks.pop() for _ in range(num_blocks_needed)]
+        self.slot_blocks[slot] = [self._take_block() for _ in range(num_blocks_needed)]
         return True
 
     def can_grow(self, slots: list[int]) -> bool:
@@ -158,9 +164,21 @@ class PagedKVCache:
                 num_full += 1
         return num_full <= len(self.free_blocks)
 
+    def fork(self, from_slot: int, to_slot: int, num_shared_tokens: int) -> None:
+        """Start to_slot with the first num_shared_tokens of from_slot, using the same blocks."""
+        num_shared_blocks = math.ceil(num_shared_tokens / self.block_size)
+        shared_blocks = self.slot_blocks[from_slot][:num_shared_blocks]
+        for block in shared_blocks:
+            self.num_users[block] += 1
+        self.slot_blocks[to_slot] = shared_blocks
+        self.lengths[to_slot] = num_shared_tokens
+
     def free(self, slot: int) -> None:
-        """Make the slot empty and give its blocks back."""
-        self.free_blocks.extend(self.slot_blocks[slot])
+        """Make the slot empty and give back the blocks that no other slot uses."""
+        for block in self.slot_blocks[slot]:
+            self.num_users[block] -= 1
+            if self.num_users[block] == 0:
+                self.free_blocks.append(block)
         self.slot_blocks[slot] = []
         self.lengths[slot] = 0
 
